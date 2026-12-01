@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KHC Communication Merge Generator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="hero">
+      <div class="hero-badge">
+        <span class="heart-dot" aria-hidden="true">♥</span>
+        Kids Heart Challenge · Communication Automation
+      </div>
+      <h1>KHC Communication Merge Studio</h1>
+      <p class="hero-subtitle">
+        Upload your <strong>Comms Merge.xlsx</strong> spreadsheet and Word templates (or drop the whole project folder / <code>.zip</code>) to generate ready-to-send school folders right in your browser.
+      </p>
+      <div class="privacy-pill">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+          <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+        </svg>
+        100% local in your browser — no files are uploaded to any server
+      </div>
+    </header>
+
+    <main class="main-content">
+      <!-- Quick All-in-One Drop Banner -->
+      <section class="bundle-drop" id="bundleDropzone" tabindex="0" aria-label="Drop project folder or zip archive">
+        <div class="bundle-drop-inner">
+          <div class="bundle-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+          <div class="bundle-copy">
+            <h2>Quick Load: Drop your entire folder or <code>.zip</code> here</h2>
+            <p>Drop <code>KHC Communication - Templates</code> (folder or <code>.zip</code>) to load both the Excel sheet and all 8 Word templates at once, or pick them individually below.</p>
+          </div>
+          <div class="bundle-actions">
+            <label class="btn btn-secondary">
+              Select Project Folder
+              <input type="file" id="projectFolderInput" webkitdirectory directory multiple hidden />
+            </label>
+            <label class="btn btn-ghost">
+              Load .zip
+              <input type="file" id="zipBundleInput" accept=".zip" hidden />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 1 & 2 Upload Grid -->
+      <section class="upload-grid">
+        <!-- Excel Upload Card -->
+        <div class="card upload-card" id="excelDropzone">
+          <div class="card-header">
+            <span class="step-badge">Step 1</span>
+            <h3>Merge Spreadsheet (<code>.xlsx</code>)</h3>
+          </div>
+          <p class="card-desc">Upload <code>Comms Merge.xlsx</code> containing school names, contacts, URLs, incentives, and event dates.</p>
+
+          <label class="drop-area" id="excelDropLabel">
+            <input type="file" id="excelInput" accept=".xlsx,.xls" hidden />
+            <div class="drop-icon excel-accent" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                <polyline points="14 2 14 8 20 8"></polyline>
+                <line x1="8" y1="13" x2="16" y2="17"></line>
+                <line x1="16" y1="13" x2="8" y2="17"></line>
+              </svg>
+            </div>
+            <div class="drop-text">
+              <strong id="excelFileName">Click to choose or drag <code>.xlsx</code> file</strong>
+              <span id="excelMeta">Supports .xlsx workbooks</span>
+            </div>
+          </label>
+
+          <div id="excelStatus" class="status-box hidden"></div>
+        </div>
+
+        <!-- Templates Upload Card -->
+        <div class="card upload-card" id="templatesDropzone">
+          <div class="card-header">
+            <div class="card-header-left">
+              <span class="step-badge">Step 2</span>
+              <h3>Word Templates (<code>.docx</code>)</h3>
+            </div>
+            <button type="button" id="clearTemplatesBtn" class="link-btn hidden">Clear</button>
+          </div>
+          <p class="card-desc">Upload the 8 <code>SCHOOL - *.docx</code> template files (or select the <code>Templates</code> folder).</p>
+
+          <div class="template-pickers">
+            <label class="drop-area compact">
+              <input type="file" id="templatesInput" accept=".docx" multiple hidden />
+              <div class="drop-icon word-accent" aria-hidden="true">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="16" y1="13" x2="8" y2="13"></line>
+                  <line x1="16" y1="17" x2="8" y2="17"></line>
+                </svg>
+              </div>
+              <div class="drop-text">
+                <strong>Choose or drag <code>.docx</code> files</strong>
+                <span>Select multiple Word templates</span>
+              </div>
+            </label>
+            <label class="btn btn-secondary folder-btn">
+              Pick Templates Folder
+              <input type="file" id="templatesFolderInput" webkitdirectory directory multiple hidden />
+            </label>
+          </div>
+
+          <div class="template-checklist-wrap">
+            <div class="checklist-header">
+              <span>Expected Templates</span>
+              <span id="templateCountBadge" class="count-pill">0 / 8 ready</span>
+            </div>
+            <ul id="templateChecklist" class="template-checklist"></ul>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 3: Preview Schools & Generate -->
+      <section class="card preview-section" id="previewSection">
+        <div class="section-top">
+          <div>
+            <div class="card-header">
+              <span class="step-badge">Step 3</span>
+              <h3>Review Schools &amp; Generate</h3>
+            </div>
+            <p class="card-desc">Verify parsed dates (formatted as <code>MMM DD</code> in docs and <code>MMMDD</code> in filenames) and bulleted incentives before generating.</p>
+          </div>
+
+          <div class="generate-controls">
+            <button type="button" id="generateBtn" class="btn btn-primary btn-lg" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+              <span id="generateBtnLabel">Generate Documents</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="emptyPreviewState" class="empty-state">
+          <p>Upload <strong>Comms Merge.xlsx</strong> above to preview schools and event schedules.</p>
+        </div>
+
+        <div id="schoolsTableWrap" class="table-wrap hidden">
+          <div class="table-toolbar">
+            <label class="checkbox-label">
+              <input type="checkbox" id="selectAllSchools" checked />
+              <span>Select all schools (<span id="selectedSchoolsCount">0</span>)</span>
+            </label>
+          </div>
+          <div class="table-scroll">
+            <table class="schools-table">
+              <thead>
+                <tr>
+                  <th class="col-check"></th>
+                  <th>School Name</th>
+                  <th>Contacts</th>
+                  <th>Email Schedule (<code>Mth00</code>)</th>
+                  <th>Teacher Blurb Dates</th>
+                  <th>Due Date</th>
+                  <th>Incentives &amp; Links</th>
+                </tr>
+              </thead>
+              <tbody id="schoolsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="progressBarWrap" class="progress-wrap hidden" aria-live="polite">
+          <div class="progress-info">
+            <span id="progressText">Generating documents...</span>
+            <span id="progressCount">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Step 4: Output Downloads -->
+      <section class="card output-section hidden" id="outputSection">
+        <div class="section-top">
+          <div>
+            <div class="card-header">
+              <span class="step-badge success-badge">Done</span>
+              <h3>Generated School Folders</h3>
+            </div>
+            <p class="card-desc" id="outputSummaryText"></p>
+          </div>
+
+          <div class="output-actions">
+            <button type="button" id="saveToFolderBtn" class="btn btn-secondary hidden" title="Write school folders directly to an Output folder on your computer">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+              </svg>
+              Save Directly to Output Folder
+            </button>
+            <button type="button" id="downloadAllZipBtn" class="btn btn-primary btn-lg">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              Download All (.zip)
+            </button>
+          </div>
+        </div>
+
+        <div id="folderSaveBanner" class="status-box status-ok hidden"></div>
+        <div id="outputSchoolsList" class="output-schools-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Client-side Excel & ZIP libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
