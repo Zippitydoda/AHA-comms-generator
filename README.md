@@ -31,7 +31,7 @@ No build step, local server, or installation is required:
 
 1. Clone or download this repository.
 2. Open `index.html` directly in any modern web browser (Chrome, Edge, Firefox, or Safari), or host the repository as a static site (e.g., via GitHub Pages).
-   - *Note:* An internet connection is needed on load to fetch the client-side [SheetJS (`xlsx`)](https://sheetjs.com/) and [JSZip](https://stuk.github.io/jszip/) libraries from jsDelivr CDN.
+   - **Works Offline:** [SheetJS (`xlsx`)](https://sheetjs.com/) and [JSZip](https://stuk.github.io/jszip/) are bundled locally in `vendor/`, so the app works without an internet connection.
 
 ---
 
@@ -97,9 +97,10 @@ The checklist tracks the 8 standard KHC templates below (additional `.docx` temp
 
 ## Project Structure
 
-- `index.html` — Single-page application layout, upload dropzones, preview table, and CDN script tags.
+- `index.html` — Single-page application layout, upload dropzones, preview table, and local script references.
 - `app.js` — Excel ingestion, date/incentive formatters, OpenXML `.docx` text & hyperlink merge engine, ZIP builder, and File System Access API export.
 - `styles.css` — Responsive UI styling and status indicators.
+- `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5) and `jszip.min.js` (v3.10.1) for offline execution.
 - `LICENSE` — Apache License 2.0.
 
 ## License

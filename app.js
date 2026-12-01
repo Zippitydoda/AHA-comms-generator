@@ -975,7 +975,7 @@ function initApp() {
     statusEl.classList.remove("hidden");
     statusEl.classList.add("status-err");
     statusEl.textContent =
-      "Required libraries (SheetJS / JSZip) could not be loaded from CDN. Check your internet connection and reload.";
+      "Required libraries (SheetJS / JSZip) could not be loaded from vendor/. Verify vendor/xlsx.full.min.js and vendor/jszip.min.js are present.";
     return;
   }
 
