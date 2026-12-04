@@ -1,27 +1,29 @@
 # AHA Communications Generator (KHC Communication Merge Studio)
 
-A fast, zero-backend web application that automates generating personalized school communication packages for the **American Heart Association's Kids Heart Challenge (KHC)**.
+A fast, zero-backend web application that automates generating personalized school communication packages and secretary email reminders for the **American Heart Association's Kids Heart Challenge (KHC)**.
 
-Upload a master **Comms Merge (`.xlsx`)** spreadsheet alongside **Word (`.docx`)** templates—or drop an entire project folder / `.zip` archive—and the app merges school details, event schedules, bulleted incentives, and custom hyperlinks into ready-to-send Word documents organized into per-school folders.
+Upload a master **Comms Merge (`.xlsx`)** spreadsheet alongside **Word (`.docx`)** templates—or drop an entire project folder / `.zip` archive—and the app lets you **preview merged Word documents in real time**, **override school fields inline**, and export ready-to-send Word documents organized into per-school folders.
 
-> **100% Client-Side Privacy:** All spreadsheet parsing, OpenXML document merging, and ZIP packaging happen locally in your browser. No school data or files are ever uploaded to an external server.
+> **100% Client-Side & Offline-Ready:** All spreadsheet parsing, live Word rendering, OpenXML document merging, and ZIP packaging happen locally in your browser. No school data or files are ever uploaded to an external server.
 
 ---
 
 ## Key Features
 
-- **One-Drop Bundle Loading:** Drag and drop an entire `KHC Communication - Templates` folder or `.zip` bundle to load the Excel workbook and all Word templates at once (automatically skipping Office lock files like `~$*`, hidden files, `__MACOSX`, and existing `Output` folders), or upload files individually.
-- **Spreadsheet Validation & Interactive Preview:** Verifies all 14 merge columns, previews parsed dates, incentives, and URLs per school, and lets you select or deselect individual schools before running a batch.
-- **Formatting-Safe `.docx` Merge Engine:** Edits OpenXML (`word/document.xml`, headers, and footers) directly—resolving placeholders even when Word splits `{{Tags}}` across multiple XML text runs—while preserving fonts, colors, bold/italic styling, and line breaks.
-- **Automatic Hyperlink Replacement:** Rewrites placeholder hyperlink targets inside Word relationship files (`word/_rels/*.rels`) so clickable text links point directly to each school's KHC Friendly URL and Google Drive folder.
-- **Smart Date & Filename Formatting:**
-  - Formats dates inside document text as `MMM DD` (e.g., `Oct 14`), handling Excel serial numbers, ISO dates, and US date strings without timezone shifts.
-  - Formats multi-line incentives into clean `•` bullet lists.
-  - Renames output files by replacing `SCHOOL` with the sanitized school name and `Mth00` / `Mon00` with compact `MMMDD` dates (e.g., `Lincoln Elementary - Email 1 - Oct07.docx`).
+- **One-Drop Bundle Loading:** Drag and drop an entire `KHC Communication - Templates` folder or `.zip` bundle to load `Comms Merge.xlsx`, all **School Package Templates** (`Templates/`), and all **Secretary Emails** (`Secretary Emails/`) at once (automatically skipping Office lock files like `~$*`, hidden files, `__MACOSX`, and existing `Output` folders).
+- **Toggleable Template Groups & Subfolder Routing:**
+  - **School Package Templates (`Templates/`):** Saved directly in `<School Name>/`, replacing `SCHOOL` with the sanitized school name and `Mth00` / `Mon00` with compact `MMMDD` dates.
+  - **Secretary Emails (`Secretary Emails/`):** Toggleable group saved into `<School Name>/Secretary Emails/`, replacing `TEMPLATE` (and `SCHOOL`) with the school name.
+- **Real-Time Document Preview & Inline Field Overrides:**
+  - Renders true Word page layouts (fonts, colors, embedded flyer/social graphics, tables, and merged hyperlinks) right in the browser using `docx-preview`.
+  - Edit any school's name, contacts, dates, incentives, or URLs in the **Inline Field Overrides** sidebar and watch the Word document update live as you type—without losing scroll position.
+  - Inline overrides carry directly into batch generation (with a one-click **Reset School** option to revert to the original Excel values).
+- **Formatting-Safe `.docx` Merge Engine:** Edits OpenXML (`word/document.xml`, headers, footers, and content controls) directly—resolving placeholders case-insensitively even when Word splits `{{Tags}}` across multiple XML text runs—while preserving character formatting and line breaks.
+- **Automatic Hyperlink Replacement:** Rewrites placeholder hyperlink targets inside Word relationship files (`word/_rels/*.rels`) so clickable links point directly to each school's KHC Friendly URL and Google Drive folder.
 - **Flexible Export Options:**
-  - Download all generated school folders at once as `KHC_Communications_Output.zip`.
-  - Write school subfolders directly to an `Output` folder on your computer (supported in Chromium browsers such as Chrome and Edge via the File System Access API).
-  - Download a single school's `.zip` archive or individual `.docx` files on demand.
+  - Download a single merged `.docx` straight from the Live Preview toolbar.
+  - Download all generated school folders (including `Secretary Emails/` subfolders) as `KHC_Communications_Output.zip`.
+  - Write school folders and `Secretary Emails/` subfolders directly to a local `Output` directory (via the File System Access API in Chrome/Edge).
 
 ---
 
@@ -31,26 +33,27 @@ No build step, local server, or installation is required:
 
 1. Clone or download this repository.
 2. Open `index.html` directly in any modern web browser (Chrome, Edge, Firefox, or Safari), or host the repository as a static site (e.g., via GitHub Pages).
-   - **Works Offline:** [SheetJS (`xlsx`)](https://sheetjs.com/) and [JSZip](https://stuk.github.io/jszip/) are bundled locally in `vendor/`, so the app works without an internet connection.
+   - **Works Offline:** [SheetJS (`xlsx`)](https://sheetjs.com/), [JSZip](https://stuk.github.io/jszip/), and [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) are bundled locally in `vendor/`, so the app runs without an internet connection.
 
 ---
 
 ## Usage Workflow
 
 1. **Load Inputs (Quick Load or Steps 1 & 2):**
-   - Drop your project folder or `.zip` onto the **Quick Load** banner, **or** upload `Comms Merge.xlsx` in **Step 1** and the `SCHOOL - *.docx` templates in **Step 2**.
-2. **Review & Select Schools (Step 3):**
-   - Check the status banner to confirm all 14 expected columns were found.
-   - Review the preview table to verify each school's contacts, email schedule dates, teacher blurb dates, due date, bulleted incentives, and links.
-   - Use the checkboxes to include all schools or only specific rows, then click **Generate Documents**.
+   - Drop your `KHC Communication - Templates` folder or `.zip` onto the **Quick Load** banner, **or** upload `Comms Merge.xlsx` in **Step 1** and select template folders/files in **Step 2**.
+   - Toggle **School Package Templates** and/or **Secretary Emails** checkboxes depending on which groups you want to generate.
+2. **Review Schools & Customize Live (Step 3 & Live Preview Studio):**
+   - Click any loaded template chip in Step 2 or **Live Preview** on any school row in Step 3 to open that school + template in the **Real-Time Document Preview & Inline Editor**.
+   - Optionally tweak incentives, dates, contact names, or URLs on the left and watch the rendered Word page update instantly, or click **Download This .docx** for a quick single-file export.
+   - Click **Generate Documents** to merge all selected schools and enabled template groups.
 3. **Export Generated Packages (Step 4):**
-   - Click **Download All (.zip)** to get `KHC_Communications_Output.zip` with a subfolder per school, **Save Directly to Output Folder** to write folders straight to disk, or download individual school archives/files from the list.
+   - Click **Download All (.zip)**, **Save Directly to Output Folder**, or preview/download individual school archives and files.
 
 ---
 
 ## Excel Columns & Template Placeholders
 
-The first worksheet of the uploaded `.xlsx` file is read automatically (rows with a blank `School Name` are skipped). Column headers are trimmed and mapped to Word placeholders as follows:
+The first worksheet of the uploaded `.xlsx` file is read automatically (rows with a blank `School Name` are skipped). Column headers are trimmed and mapped to Word placeholders (matched case-insensitively):
 
 | Excel Column Header | Word Text Placeholder(s) | Output Formatting |
 | :--- | :--- | :--- |
@@ -69,39 +72,66 @@ The first worksheet of the uploaded `.xlsx` file is read automatically (rows wit
 | `Last Chance` | `{{LastChance}}` | `MMM DD` |
 | `Last Chance Teacher Date` | `{{LastChanceTeacherDate}}`, `{{LastChanceDate}}` | `MMM DD` |
 
-### Hyperlink Placeholders in Word Templates
+*(Optional columns `Volunteer Email`, `Comms Email`, `Staff Email Date`, and `Final Social Media` also map to `{{VolunteerEmail}}`, `{{CommsEmail}}`, `{{StaffEmailDate}}`, and `{{FinalSocialMedia}}` when present.)*
 
-To create clickable links whose underlying URL updates per school, set the hyperlink target URL in your Word template to one of these placeholder addresses:
+### Hyperlink Placeholders in Word Templates
 
 - `https://replace-me` → Replaced with the school's **Friendly URL**
 - `https://replace-google-folder` → Replaced with the school's **Google Drive Folder Link**
 
 ---
 
-## Expected Word Templates & Filename Rules
+## Expected Word Templates & Output Paths
 
-The checklist tracks the 8 standard KHC templates below (additional `.docx` templates can also be uploaded and will be merged alongside them):
+### 1. School Package Templates (`Templates/` → `<School Name>/`)
 
-| Template Filename | Date Column Used for `Mth00` / `Mon00` | Example Output Filename |
+| Template Filename | Date Column for `Mth00` / `Mon00` | Example Output Path |
 | :--- | :--- | :--- |
-| `SCHOOL - Email 1 - Mth00.docx` | `Save the Date` | `Oak Elementary - Email 1 - Jan27.docx` |
-| `SCHOOL - Email 2 - Mth00.docx` | `Kickoff Date` | `Oak Elementary - Email 2 - Feb03.docx` |
-| `SCHOOL - Email 3 - Mth00.docx` | `Mid Event` | `Oak Elementary - Email 3 - Feb10.docx` |
-| `SCHOOL - Email 4 - Mth00.docx` | `Last Chance` | `Oak Elementary - Email 4 - Feb17.docx` |
-| `SCHOOL - Staff Email - Mon00.docx` | `Save the Date` | `Oak Elementary - Staff Email - Jan27.docx` |
-| `SCHOOL - Kickoff Reminder.docx` | *(None)* | `Oak Elementary - Kickoff Reminder.docx` |
-| `SCHOOL - FY27 Social Media.docx` | *(None)* | `Oak Elementary - FY27 Social Media.docx` |
-| `SCHOOL - FY27 Communication Plan.docx` | *(None)* | `Oak Elementary - FY27 Communication Plan.docx` |
+| `SCHOOL - Email 1 - Mth00.docx` | `Save the Date` | `Oak Elementary/Oak Elementary - Email 1 - Jan27.docx` |
+| `SCHOOL - Email 2 - Mth00.docx` | `Kickoff Date` | `Oak Elementary/Oak Elementary - Email 2 - Feb03.docx` |
+| `SCHOOL - Email 3 - Mth00.docx` | `Mid Event` | `Oak Elementary/Oak Elementary - Email 3 - Feb10.docx` |
+| `SCHOOL - Email 4 - Mth00.docx` | `Last Chance` | `Oak Elementary/Oak Elementary - Email 4 - Feb17.docx` |
+| `SCHOOL - Staff Email - Mon00.docx` | `Save the Date` | `Oak Elementary/Oak Elementary - Staff Email - Jan27.docx` |
+| `SCHOOL - FY27 Social Media.docx` | *(None)* | `Oak Elementary/Oak Elementary - FY27 Social Media.docx` |
+
+### 2. Secretary Emails (`Secretary Emails/` → `<School Name>/Secretary Emails/`)
+
+| Template Filename | Example Output Path |
+| :--- | :--- |
+| `1 TEMPLATE - FY27 Communication Plan.docx` | `Oak Elementary/Secretary Emails/1 Oak Elementary - FY27 Communication Plan.docx` |
+| `2 TEMPLATE - FY27 Staff.docx` | `Oak Elementary/Secretary Emails/2 Oak Elementary - FY27 Staff.docx` |
+| `3 TEMPLATE - FY27 Save the Date.docx` | `Oak Elementary/Secretary Emails/3 Oak Elementary - FY27 Save the Date.docx` |
+| `4 TEMPLATE - FY27 Kickoff.docx` | `Oak Elementary/Secretary Emails/4 Oak Elementary - FY27 Kickoff.docx` |
+| `5 TEMPLATE - FY27 Mid Event.docx` | `Oak Elementary/Secretary Emails/5 Oak Elementary - FY27 Mid Event.docx` |
+| `6 TEMPLATE - FY27 Last Chance.docx` | `Oak Elementary/Secretary Emails/6 Oak Elementary - FY27 Last Chance.docx` |
+| `7 TEMPLATE - FY27 Final Social Media Reminder.docx` | `Oak Elementary/Secretary Emails/7 Oak Elementary - FY27 Final Social Media Reminder.docx` |
+| `SCHOOL - Kickoff Reminder.docx` | `Oak Elementary/Secretary Emails/Oak Elementary - Kickoff Reminder.docx` |
 
 ---
 
 ## Project Structure
 
-- `index.html` — Single-page application layout, upload dropzones, preview table, and local script references.
-- `app.js` — Excel ingestion, date/incentive formatters, OpenXML `.docx` text & hyperlink merge engine, ZIP builder, and File System Access API export.
-- `styles.css` — Responsive UI styling and status indicators.
-- `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5) and `jszip.min.js` (v3.10.1) for offline execution.
+- `index.html` — Single-page layout with upload dropzones, template group toggles, schools table, and Live Preview Studio.
+- `app.js` — Excel ingestion, OpenXML `.docx` merge engine, `Secretary Emails/` subfolder routing, real-time `docx-preview` rendering, inline field overrides, and ZIP / folder export.
+- `styles.css` — Responsive UI styling, split-pane studio editor, and rendered Word page styling.
+- `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5), `jszip.min.js` (v3.10.1), and `docx-preview.min.js` (v0.3.3) for full offline execution.
+- `tests/` — Automated zero-dependency Node test suite comparing input `.docx` templates directly against generated `.docx` outputs.
 - `LICENSE` — Apache License 2.0.
+
+---
+
+## Running Tests
+
+To run the automated Template-to-Output comparison suite (requires Node.js 18+; no `npm install` needed):
+
+```powershell
+node --test tests/template-to-output.test.js
+```
+
+The test suite validates `KHC Communication - Templates/` end-to-end:
+1. **1:1 Folder & Filename Verification:** Confirms `Output/<School Name>/` and `Output/<School Name>/Secretary Emails/` match the exact expected filenames from `Comms Merge.xlsx`, `Templates/` (6 files), and `Secretary Emails/` (8 files).
+2. **Input Template ↔ Saved `Output/` Comparison (All 14 `.docx` Files):** Compares every input `.docx` directly against its corresponding saved `.docx` in `Output/` (and a fresh `app.js` merge) for paragraph-by-paragraph text & placeholder replacement, `.rels` hyperlink updates, SHA-256 embedded media/font integrity, and `docx-preview` parsing.
+3. **Inline Overrides & Reset:** Verifies live field edits update the merged `.docx` output and reset cleanly to the spreadsheet baseline.
 
 ## License
 

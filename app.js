@@ -1,14 +1,59 @@
-/* KHC Communication Merge Studio — Browser port of amnada.py */
+/* KHC Communication Merge Studio — School Packages, Secretary Emails & Live Preview */
 
-const EXPECTED_TEMPLATES = [
-  { name: "SCHOOL - Email 1 - Mth00.docx", dateCol: "Save the Date" },
-  { name: "SCHOOL - Email 2 - Mth00.docx", dateCol: "Kickoff Date" },
-  { name: "SCHOOL - Email 3 - Mth00.docx", dateCol: "Mid Event" },
-  { name: "SCHOOL - Email 4 - Mth00.docx", dateCol: "Last Chance" },
-  { name: "SCHOOL - Staff Email - Mon00.docx", dateCol: "Save the Date" },
-  { name: "SCHOOL - Kickoff Reminder.docx", dateCol: null },
-  { name: "SCHOOL - FY27 Social Media.docx", dateCol: null },
-  { name: "SCHOOL - FY27 Communication Plan.docx", dateCol: null },
+const EXPECTED_SCHOOL_TEMPLATES = [
+  { name: "SCHOOL - Email 1 - Mth00.docx", dateCol: "Save the Date", fyPattern: null },
+  { name: "SCHOOL - Email 2 - Mth00.docx", dateCol: "Kickoff Date", fyPattern: null },
+  { name: "SCHOOL - Email 3 - Mth00.docx", dateCol: "Mid Event", fyPattern: null },
+  { name: "SCHOOL - Email 4 - Mth00.docx", dateCol: "Last Chance", fyPattern: null },
+  { name: "SCHOOL - Staff Email - Mon00.docx", dateCol: "Save the Date", fyPattern: null },
+  {
+    name: "SCHOOL - FY27 Social Media.docx",
+    dateCol: null,
+    fyPattern: /^SCHOOL\s*-\s*FY\d{2}\s+Social Media\.docx$/i,
+  },
+];
+
+const EXPECTED_SECRETARY_TEMPLATES = [
+  {
+    name: "1 TEMPLATE - FY27 Communication Plan.docx",
+    dateCol: null,
+    fyPattern: /^1\s+TEMPLATE\s*-\s*FY\d{2}\s+Communication Plan\.docx$/i,
+  },
+  {
+    name: "2 TEMPLATE - FY27 Staff.docx",
+    dateCol: "Staff Email Date",
+    fyPattern: /^2\s+TEMPLATE\s*-\s*FY\d{2}\s+Staff\.docx$/i,
+  },
+  {
+    name: "3 TEMPLATE - FY27 Save the Date.docx",
+    dateCol: "Save the Date",
+    fyPattern: /^3\s+TEMPLATE\s*-\s*FY\d{2}\s+Save the Date\.docx$/i,
+  },
+  {
+    name: "4 TEMPLATE - FY27 Kickoff.docx",
+    dateCol: "Kickoff Date",
+    fyPattern: /^4\s+TEMPLATE\s*-\s*FY\d{2}\s+Kickoff\.docx$/i,
+  },
+  {
+    name: "5 TEMPLATE - FY27 Mid Event.docx",
+    dateCol: "Mid Event",
+    fyPattern: /^5\s+TEMPLATE\s*-\s*FY\d{2}\s+Mid Event\.docx$/i,
+  },
+  {
+    name: "6 TEMPLATE - FY27 Last Chance.docx",
+    dateCol: "Last Chance",
+    fyPattern: /^6\s+TEMPLATE\s*-\s*FY\d{2}\s+Last Chance\.docx$/i,
+  },
+  {
+    name: "7 TEMPLATE - FY27 Final Social Media Reminder.docx",
+    dateCol: "Final Social Media",
+    fyPattern: /^7\s+TEMPLATE\s*-\s*FY\d{2}\s+Final Social Media Reminder\.docx$/i,
+  },
+  {
+    name: "SCHOOL - Kickoff Reminder.docx",
+    dateCol: null,
+    fyPattern: null,
+  },
 ];
 
 const REQUIRED_EXCEL_COLUMNS = [
@@ -38,13 +83,28 @@ const XML_NS = "http://www.w3.org/XML/1998/namespace";
 
 // Application State
 const state = {
-  schools: [],           // Parsed school row objects + { selected: true }
-  templates: new Map(),  // Map<filename, ArrayBuffer>
-  generatedSchools: [],  // [{ schoolName, folderName, files: [{ name, bytes }] }]
+  schools: [], // Parsed school row objects + { _selected, _original, _modifiedCols }
+  templates: new Map(), // Map<templateId, { id, name, buf, category, dateCol }>
+  groupToggles: {
+    school: true,
+    secretary: true,
+    extra: true,
+  },
+  generatedSchools: [], // [{ schoolIdx, schoolName, folderName, files: [{ name, subfolder, relPath, templateId, bytes }] }]
   allZipBlob: null,
+  preview: {
+    schoolIdx: 0,
+    templateId: "",
+    editorOpen: true,
+    fitWidth: true,
+    renderSeq: 0,
+    debounceTimer: null,
+    lastRenderedTemplateId: "",
+    activeBlobUrls: [],
+  },
 };
 
-// ---------------- Formatting Helpers (1:1 with amnada.py) ----------------
+// ---------------- Formatting Helpers ----------------
 
 function isMissing(val) {
   if (val === null || val === undefined) return true;
@@ -55,6 +115,13 @@ function isMissing(val) {
 function cleanStr(val) {
   if (isMissing(val)) return "";
   return String(val).replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+}
+
+function normalizeHttpUrl(val) {
+  const s = cleanStr(val);
+  if (!s) return "";
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+  return `https://${s.replace(/^\/+/, "")}`;
 }
 
 function formatIncentives(val) {
@@ -124,6 +191,15 @@ function parseExcelDateParts(val) {
   return null;
 }
 
+function toIsoDateInputValue(val) {
+  const parts = parseExcelDateParts(val);
+  if (!parts || parts.m < 1 || parts.m > 12 || parts.d < 1 || parts.d > 31) return "";
+  const y = String(parts.y).padStart(4, "0");
+  const m = String(parts.m).padStart(2, "0");
+  const d = String(parts.d).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function formatDateText(val) {
   const parts = parseExcelDateParts(val);
   if (!parts || parts.m < 1 || parts.m > 12) return "";
@@ -137,30 +213,33 @@ function formatDateFilename(val) {
 }
 
 function sanitizeFilename(name) {
-  return name.replace(/[<>:"/\\|?*]/g, "").trim();
+  return String(name || "").replace(/[<>:"/\\|?*]/g, "").trim();
 }
 
 function buildReplacements(row) {
   const schoolName = cleanStr(row["School Name"]);
-  const friendlyUrl = cleanStr(row["Friendly URL"]);
-  const driveLink = cleanStr(row["Google Drive Folder Link"]);
+  const friendlyUrl = normalizeHttpUrl(row["Friendly URL"]);
+  const driveLink = normalizeHttpUrl(row["Google Drive Folder Link"]);
 
   return {
     schoolName,
-    safeSchoolName: sanitizeFilename(schoolName),
+    safeSchoolName: sanitizeFilename(schoolName) || "School",
     friendlyUrl,
     driveLink,
     textMap: {
       "{{SchoolName}}": schoolName,
       "{{VolunteerName}}": cleanStr(row["Volunteer Name"]),
+      "{{VolunteerEmail}}": cleanStr(row["Volunteer Email"]),
       "{{CommsName}}": cleanStr(row["Comms Name"]),
       "{{COMMSNAME}}": cleanStr(row["Comms Name"]),
+      "{{CommsEmail}}": cleanStr(row["Comms Email"]),
       "{{FriendlyURL}}": friendlyUrl,
       "{{KickoffDate}}": formatDateText(row["Kickoff Date"]),
       "{{DonationsDueDate}}": formatDateText(row["Donations Due Date"]),
       "{{Incentives}}": formatIncentives(row["Incentives"]),
       "{{GoogleDriveFolderLink}}": driveLink,
       "{{SaveTheDate}}": formatDateText(row["Save the Date"]),
+      "{{StaffEmailDate}}": formatDateText(row["Staff Email Date"]),
       "{{SaveTheDateDate}}": formatDateText(row["Save the Date Teacher Date"]),
       "{{SaveTheDateTeacherDate}}": formatDateText(row["Save the Date Teacher Date"]),
       "{{MidEvent}}": formatDateText(row["Mid Event"]),
@@ -169,8 +248,93 @@ function buildReplacements(row) {
       "{{LastChance}}": formatDateText(row["Last Chance"]),
       "{{LastChanceDate}}": formatDateText(row["Last Chance Teacher Date"]),
       "{{LastChanceTeacherDate}}": formatDateText(row["Last Chance Teacher Date"]),
+      "{{FinalSocialMedia}}": formatDateText(row["Final Social Media"]),
     },
   };
+}
+
+// ---------------- Template Classification & Output Naming ----------------
+
+function findExpectedDef(list, fileName) {
+  const lower = fileName.toLowerCase();
+  return (
+    list.find((item) => item.name.toLowerCase() === lower) ||
+    list.find((item) => item.fyPattern && item.fyPattern.test(fileName)) ||
+    null
+  );
+}
+
+function inferDateColumnForTemplate(fileName) {
+  const schoolMatch = findExpectedDef(EXPECTED_SCHOOL_TEMPLATES, fileName);
+  if (schoolMatch) return schoolMatch.dateCol;
+  const secMatch = findExpectedDef(EXPECTED_SECRETARY_TEMPLATES, fileName);
+  if (secMatch) return secMatch.dateCol;
+
+  if (/email\s*1/i.test(fileName) || /save\s*the\s*date/i.test(fileName) || /staff\s*email/i.test(fileName)) {
+    return "Save the Date";
+  }
+  if (/email\s*2/i.test(fileName) || /kickoff/i.test(fileName)) return "Kickoff Date";
+  if (/email\s*3/i.test(fileName) || /mid\s*event/i.test(fileName)) return "Mid Event";
+  if (/email\s*4/i.test(fileName) || /last\s*chance/i.test(fileName)) return "Last Chance";
+  return null;
+}
+
+function classifyTemplate(fileName, relativePath = "", forcedCategory = null) {
+  if (forcedCategory === "secretary" || forcedCategory === "school") {
+    return forcedCategory;
+  }
+
+  const normPath = String(relativePath || "").replace(/\\/g, "/").toLowerCase();
+  const pathSegments = normPath.split("/").slice(0, -1);
+
+  if (pathSegments.some((seg) => seg.includes("secretary"))) {
+    return "secretary";
+  }
+  if (pathSegments.some((seg) => seg === "templates")) {
+    return "school";
+  }
+
+  if (
+    findExpectedDef(EXPECTED_SECRETARY_TEMPLATES, fileName) ||
+    /^\d*\s*TEMPLATE\s*-/i.test(fileName)
+  ) {
+    return "secretary";
+  }
+
+  if (
+    findExpectedDef(EXPECTED_SCHOOL_TEMPLATES, fileName) ||
+    /^SCHOOL\s*-/i.test(fileName)
+  ) {
+    return "school";
+  }
+
+  return "extra";
+}
+
+function makeTemplateId(category, fileName) {
+  return `${category}:${fileName.toLowerCase()}`;
+}
+
+function resolveOutputFileSpec(tmpl, row, mergeInfo, folderOverride = null) {
+  const safeSchool = (mergeInfo && mergeInfo.safeSchoolName) || "Template Preview";
+  const folderName = folderOverride || safeSchool;
+
+  let outputName = tmpl.name
+    .replace(/SCHOOL/g, safeSchool)
+    .replace(/TEMPLATE/g, safeSchool);
+
+  if (tmpl.dateCol && row) {
+    const fileDate = formatDateFilename(row[tmpl.dateCol]);
+    if (fileDate) {
+      outputName = outputName.replace(/Mth00/g, fileDate).replace(/Mon00/g, fileDate);
+    }
+  }
+
+  const subfolder = tmpl.category === "secretary" ? "Secretary Emails" : "";
+  const relPathInSchool = subfolder ? `${subfolder}/${outputName}` : outputName;
+  const fullRelPath = `${folderName}/${relPathInSchool}`;
+
+  return { outputName, subfolder, relPathInSchool, fullRelPath };
 }
 
 // ---------------- OpenXML (.docx) Merge Engine ----------------
@@ -240,12 +404,13 @@ function replaceInRuns(xmlDoc, runs, replacements) {
 
   for (const [key, value] of Object.entries(replacements)) {
     if (!key) continue;
+    const keyLower = key.toLowerCase();
     let searchFrom = 0;
 
     while (true) {
       const runTexts = runs.map(getRunText);
       const fullText = runTexts.join("");
-      const matchStart = fullText.indexOf(key, searchFrom);
+      const matchStart = fullText.toLowerCase().indexOf(keyLower, searchFrom);
       if (matchStart === -1) break;
       const matchEnd = matchStart + key.length;
 
@@ -274,7 +439,7 @@ function replaceInRuns(xmlDoc, runs, replacements) {
 
       let replacementValue = value;
       if (
-        key === "{{Incentives}}" &&
+        keyLower === "{{incentives}}" &&
         replacementValue &&
         fullText.slice(0, matchStart).trim() &&
         !fullText.slice(0, matchStart).endsWith("\n")
@@ -316,10 +481,20 @@ function replaceTextInXmlString(xmlString, textMap) {
     const p = paragraphs[i];
     replaceInRuns(xmlDoc, getDirectChildRuns(p), textMap);
 
-    // Also inspect runs inside <w:hyperlink> elements
+    // Inspect runs inside <w:hyperlink>, <w:sdtContent>, <w:smartTag>, <w:ins>
     for (let child = p.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType === 1 && child.namespaceURI === W_NS && child.localName === "hyperlink") {
+      if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
+      if (
+        child.localName === "hyperlink" ||
+        child.localName === "smartTag" ||
+        child.localName === "ins"
+      ) {
         replaceInRuns(xmlDoc, getDirectChildRuns(child), textMap);
+      } else if (child.localName === "sdt") {
+        const sdtContents = child.getElementsByTagNameNS(W_NS, "sdtContent");
+        for (let s = 0; s < sdtContents.length; s++) {
+          replaceInRuns(xmlDoc, getDirectChildRuns(sdtContents[s]), textMap);
+        }
       }
     }
   }
@@ -365,7 +540,8 @@ function updateHyperlinksInRelsXml(relsXmlString, friendlyUrl, driveLink) {
   return serialized;
 }
 
-async function generateMergedDocx(templateBuffer, mergeInfo) {
+async function generateMergedDocx(templateBuffer, mergeInfo, options = {}) {
+  const { previewFast = false } = options;
   const zip = await JSZip.loadAsync(templateBuffer);
 
   // Replace text in document.xml + any headers/footers
@@ -392,23 +568,18 @@ async function generateMergedDocx(templateBuffer, mergeInfo) {
     zip.file(relPath, updatedRels);
   }
 
+  if (previewFast) {
+    return zip.generateAsync({
+      type: "uint8array",
+      compression: "STORE",
+    });
+  }
+
   return zip.generateAsync({
     type: "uint8array",
     compression: "DEFLATE",
     compressionOptions: { level: 6 },
   });
-}
-
-function getDateColumnForTemplate(templateName) {
-  const match = EXPECTED_TEMPLATES.find(
-    (t) => t.name.toLowerCase() === templateName.toLowerCase()
-  );
-  if (match) return match.dateCol;
-  if (/email\s*1/i.test(templateName) || /staff\s*email/i.test(templateName)) return "Save the Date";
-  if (/email\s*2/i.test(templateName)) return "Kickoff Date";
-  if (/email\s*3/i.test(templateName)) return "Mid Event";
-  if (/email\s*4/i.test(templateName)) return "Last Chance";
-  return null;
 }
 
 // ---------------- Excel & File Ingestion ----------------
@@ -428,10 +599,15 @@ function parseExcelBuffer(buffer, fileName) {
     return cleanRow;
   });
 
-  // Filter out empty / blank School Name rows
+  // Filter out empty / blank School Name rows and snapshot original values for reset
   const validSchools = normalizedRows
     .filter((r) => !isMissing(r["School Name"]) && cleanStr(r["School Name"]) !== "")
-    .map((r) => ({ ...r, _selected: true }));
+    .map((r) => ({
+      ...r,
+      _selected: true,
+      _original: { ...r },
+      _modifiedCols: new Set(),
+    }));
 
   // Check missing columns
   const presentCols = new Set();
@@ -441,6 +617,7 @@ function parseExcelBuffer(buffer, fileName) {
   const missingCols = REQUIRED_EXCEL_COLUMNS.filter((c) => !presentCols.has(c));
 
   state.schools = validSchools;
+  state.preview.schoolIdx = 0;
 
   document.getElementById("excelFileName").textContent = fileName;
   document.getElementById("excelMeta").textContent =
@@ -457,15 +634,16 @@ function parseExcelBuffer(buffer, fileName) {
     statusEl.textContent = `Loaded ${validSchools.length} schools. Missing column(s): ${missingCols.join(", ")}`;
   } else {
     statusEl.classList.add("status-ok");
-    statusEl.textContent = `Loaded ${validSchools.length} school${validSchools.length === 1 ? "" : "s"} — all 14 merge columns verified.`;
+    statusEl.textContent = `Loaded ${validSchools.length} school${validSchools.length === 1 ? "" : "s"} — all 14 core merge columns verified.`;
   }
 
   renderSchoolsTable();
+  syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
   updateGenerateButtonState();
 }
 
 function shouldIgnorePath(relativePath) {
-  const parts = relativePath.replace(/\\/g, "/").split("/");
+  const parts = String(relativePath || "").replace(/\\/g, "/").split("/");
   const base = parts[parts.length - 1];
   if (!base || base.startsWith("~$") || base.startsWith(".")) return true;
   // Ignore __MACOSX or existing Output directory if user drops the whole project folder
@@ -474,8 +652,21 @@ function shouldIgnorePath(relativePath) {
   );
 }
 
-async function ingestFilesList(fileEntries) {
-  // fileEntries: Array<{ file: File, path: string }>
+function registerTemplateBuffer(fileName, arrayBuffer, relativePath = "", forcedCategory = null) {
+  const category = classifyTemplate(fileName, relativePath, forcedCategory);
+  const id = makeTemplateId(category, fileName);
+  const dateCol = inferDateColumnForTemplate(fileName);
+
+  state.templates.set(id, {
+    id,
+    name: fileName,
+    buf: arrayBuffer,
+    category,
+    dateCol,
+  });
+}
+
+async function ingestFilesList(fileEntries, forcedCategory = null) {
   let excelCandidate = null;
 
   for (const { file, path } of fileEntries) {
@@ -488,13 +679,12 @@ async function ingestFilesList(fileEntries) {
     }
 
     if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
-      // Prefer "Comms Merge.xlsx" if multiple xlsx files exist
       if (!excelCandidate || lower.includes("comms merge")) {
         excelCandidate = file;
       }
     } else if (lower.endsWith(".docx")) {
       const buf = await file.arrayBuffer();
-      state.templates.set(file.name, buf);
+      registerTemplateBuffer(file.name, buf, path, forcedCategory);
     }
   }
 
@@ -503,7 +693,8 @@ async function ingestFilesList(fileEntries) {
     parseExcelBuffer(buf, excelCandidate.name);
   }
 
-  renderTemplateChecklist();
+  renderTemplateChecklists();
+  syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
   updateGenerateButtonState();
 }
 
@@ -522,7 +713,7 @@ async function ingestZipArchive(zipFile) {
       }
     } else if (lower.endsWith(".docx")) {
       const buf = await entry.async("arraybuffer");
-      state.templates.set(baseName, buf);
+      registerTemplateBuffer(baseName, buf, relPath, null);
     }
   }
 
@@ -568,6 +759,60 @@ async function readDroppedItems(dataTransfer) {
   return results;
 }
 
+// ---------------- Template Ordering & Filtering ----------------
+
+function getOrderedTemplates({ includeDisabledGroups = false } = {}) {
+  const byCategory = {
+    school: [],
+    secretary: [],
+    extra: [],
+  };
+  for (const item of state.templates.values()) {
+    byCategory[item.category]?.push(item);
+  }
+
+  function orderAgainstExpected(loadedItems, expectedDefs) {
+    const usedIds = new Set();
+    const ordered = [];
+
+    for (const exp of expectedDefs) {
+      const match = loadedItems.find(
+        (it) =>
+          !usedIds.has(it.id) &&
+          (it.name.toLowerCase() === exp.name.toLowerCase() ||
+            (exp.fyPattern && exp.fyPattern.test(it.name)))
+      );
+      if (match) {
+        ordered.push(match);
+        usedIds.add(match.id);
+      }
+    }
+
+    for (const it of loadedItems) {
+      if (!usedIds.has(it.id)) {
+        ordered.push(it);
+      }
+    }
+    return ordered;
+  }
+
+  const orderedSchool = orderAgainstExpected(byCategory.school, EXPECTED_SCHOOL_TEMPLATES);
+  const orderedSecretary = orderAgainstExpected(byCategory.secretary, EXPECTED_SECRETARY_TEMPLATES);
+  const orderedExtra = [...byCategory.extra].sort((a, b) => a.name.localeCompare(b.name));
+
+  const result = [];
+  if (includeDisabledGroups || state.groupToggles.school) {
+    result.push(...orderedSchool);
+  }
+  if (includeDisabledGroups || state.groupToggles.secretary) {
+    result.push(...orderedSecretary);
+  }
+  if (includeDisabledGroups || state.groupToggles.extra) {
+    result.push(...orderedExtra);
+  }
+  return result;
+}
+
 // ---------------- UI Rendering ----------------
 
 function escapeHtml(str) {
@@ -578,49 +823,199 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
-function renderTemplateChecklist() {
-  const listEl = document.getElementById("templateChecklist");
-  const badgeEl = document.getElementById("templateCountBadge");
-  const clearBtn = document.getElementById("clearTemplatesBtn");
+function formatChecklistShortLabel(fileName) {
+  return fileName
+    .replace(/^(\d+)\s+TEMPLATE\s*-\s*/i, "$1. ")
+    .replace(/^TEMPLATE\s*-\s*/i, "")
+    .replace(/^SCHOOL\s*-\s*/i, "");
+}
 
-  // Case-insensitive lookup map
-  const loadedByLower = new Map();
-  for (const key of state.templates.keys()) {
-    loadedByLower.set(key.toLowerCase(), key);
-  }
-
-  let matchedStandard = 0;
+function renderSingleTemplateGroupChecklist({
+  listEl,
+  badgeEl,
+  wrapEl,
+  expectedDefs,
+  category,
+}) {
+  const loadedInCat = Array.from(state.templates.values()).filter((t) => t.category === category);
+  const usedIds = new Set();
   const htmlItems = [];
+  let matchedCount = 0;
 
-  for (const exp of EXPECTED_TEMPLATES) {
-    const foundKey = loadedByLower.get(exp.name.toLowerCase());
-    if (foundKey) matchedStandard++;
-    const shortLabel = exp.name.replace(/^SCHOOL - /i, "");
+  for (const exp of expectedDefs) {
+    const found = loadedInCat.find(
+      (it) =>
+        !usedIds.has(it.id) &&
+        (it.name.toLowerCase() === exp.name.toLowerCase() ||
+          (exp.fyPattern && exp.fyPattern.test(it.name)))
+    );
+    if (found) {
+      usedIds.add(found.id);
+      matchedCount++;
+    }
+
+    const displaySource = found ? found.name : exp.name;
+    const shortLabel = formatChecklistShortLabel(displaySource);
+    const activePreview = found && state.preview.templateId === found.id;
+
     htmlItems.push(`
-      <li class="template-item ${foundKey ? "loaded" : ""}" title="${escapeHtml(exp.name)}">
-        <span class="check-dot">${foundKey ? "✓" : "•"}</span>
+      <li class="template-item ${found ? "loaded clickable" : ""} ${activePreview ? "active-preview" : ""}"
+          ${found ? `data-template-id="${escapeHtml(found.id)}" role="button" tabindex="0"` : ""}
+          title="${escapeHtml(found ? `Click to preview ${found.name}` : exp.name)}">
+        <span class="check-dot">${found ? "✓" : "•"}</span>
         <span class="t-name">${escapeHtml(shortLabel)}</span>
       </li>
     `);
   }
 
-  // Show any extra uploaded .docx templates
-  const expectedSet = new Set(EXPECTED_TEMPLATES.map((t) => t.name.toLowerCase()));
-  for (const key of state.templates.keys()) {
-    if (!expectedSet.has(key.toLowerCase())) {
-      htmlItems.push(`
-        <li class="template-item extra" title="${escapeHtml(key)}">
-          <span class="check-dot">+</span>
-          <span class="t-name">${escapeHtml(key)}</span>
-        </li>
-      `);
-    }
+  // Additional templates within this same category
+  for (const extraInCat of loadedInCat) {
+    if (usedIds.has(extraInCat.id)) continue;
+    const activePreview = state.preview.templateId === extraInCat.id;
+    htmlItems.push(`
+      <li class="template-item loaded extra clickable ${activePreview ? "active-preview" : ""}"
+          data-template-id="${escapeHtml(extraInCat.id)}"
+          role="button"
+          tabindex="0"
+          title="Click to preview ${escapeHtml(extraInCat.name)}">
+        <span class="check-dot">+</span>
+        <span class="t-name">${escapeHtml(formatChecklistShortLabel(extraInCat.name))}</span>
+      </li>
+    `);
   }
 
   listEl.innerHTML = htmlItems.join("");
-  badgeEl.textContent = `${matchedStandard} / ${EXPECTED_TEMPLATES.length} ready`;
-  badgeEl.classList.toggle("all-ready", matchedStandard === EXPECTED_TEMPLATES.length);
-  clearBtn.classList.toggle("hidden", state.templates.size === 0);
+  badgeEl.textContent = `${matchedCount} / ${expectedDefs.length} ready`;
+  badgeEl.classList.toggle("all-ready", matchedCount === expectedDefs.length);
+  wrapEl.classList.toggle("group-disabled", !state.groupToggles[category]);
+}
+
+function renderTemplateChecklists() {
+  renderSingleTemplateGroupChecklist({
+    listEl: document.getElementById("templateChecklist"),
+    badgeEl: document.getElementById("templateCountBadge"),
+    wrapEl: document.getElementById("schoolTemplatesGroupWrap"),
+    expectedDefs: EXPECTED_SCHOOL_TEMPLATES,
+    category: "school",
+  });
+
+  renderSingleTemplateGroupChecklist({
+    listEl: document.getElementById("secretaryChecklist"),
+    badgeEl: document.getElementById("secretaryCountBadge"),
+    wrapEl: document.getElementById("secretaryTemplatesGroupWrap"),
+    expectedDefs: EXPECTED_SECRETARY_TEMPLATES,
+    category: "secretary",
+  });
+
+  // Extra custom templates
+  const extraWrap = document.getElementById("extraTemplatesGroupWrap");
+  const extraList = document.getElementById("extraChecklist");
+  const extraBadge = document.getElementById("extraCountBadge");
+  const extras = Array.from(state.templates.values()).filter((t) => t.category === "extra");
+
+  if (extras.length > 0) {
+    extraWrap.classList.remove("hidden");
+    extraWrap.classList.toggle("group-disabled", !state.groupToggles.extra);
+    extraBadge.textContent = `${extras.length} loaded`;
+    extraBadge.classList.add("all-ready");
+    extraList.innerHTML = extras
+      .map((item) => {
+        const activePreview = state.preview.templateId === item.id;
+        return `
+          <li class="template-item loaded extra clickable ${activePreview ? "active-preview" : ""}"
+              data-template-id="${escapeHtml(item.id)}"
+              role="button"
+              tabindex="0"
+              title="Click to preview ${escapeHtml(item.name)}">
+            <span class="check-dot">+</span>
+            <span class="t-name">${escapeHtml(item.name)}</span>
+          </li>
+        `;
+      })
+      .join("");
+  } else {
+    extraWrap.classList.add("hidden");
+    extraList.innerHTML = "";
+  }
+
+  document.getElementById("clearTemplatesBtn").classList.toggle("hidden", state.templates.size === 0);
+}
+
+function buildSchoolRowHtml(row, idx) {
+  const schoolName = cleanStr(row["School Name"]);
+  const volunteer = cleanStr(row["Volunteer Name"]);
+  const comms = cleanStr(row["Comms Name"]);
+  const bullets = formatIncentives(row["Incentives"]);
+  const bulletCount = bullets ? bullets.split("\n").length : 0;
+  const friendlyUrl = normalizeHttpUrl(row["Friendly URL"]);
+  const driveUrl = normalizeHttpUrl(row["Google Drive Folder Link"]);
+  const modCount = row._modifiedCols ? row._modifiedCols.size : 0;
+  const isPreviewing = state.preview.schoolIdx === idx;
+
+  return `
+    <tr data-school-row="${idx}" class="${isPreviewing ? "is-previewing-row" : ""}">
+      <td class="col-check">
+        <input type="checkbox" class="school-row-check" data-idx="${idx}" ${row._selected ? "checked" : ""} aria-label="Select ${escapeHtml(schoolName)}" />
+      </td>
+      <td>
+        <div class="school-title-wrap">
+          <span class="school-title">${escapeHtml(schoolName || "Unnamed School")}</span>
+          ${modCount > 0 ? `<span class="edited-row-pill" title="${modCount} inline override(s) applied">Edited (${modCount})</span>` : ""}
+        </div>
+      </td>
+      <td>
+        <div class="mini-meta">
+          <div><strong>Volunteer:</strong> ${escapeHtml(volunteer || "—")}</div>
+          <div><strong>Comms:</strong> ${escapeHtml(comms || "—")}</div>
+        </div>
+      </td>
+      <td>
+        <div class="date-grid">
+          <span>Email 1 / Staff:</span><span>${escapeHtml(formatDateText(row["Save the Date"]) || "—")}</span>
+          <span>Email 2 (Kickoff):</span><span>${escapeHtml(formatDateText(row["Kickoff Date"]) || "—")}</span>
+          <span>Email 3 (Mid):</span><span>${escapeHtml(formatDateText(row["Mid Event"]) || "—")}</span>
+          <span>Email 4 (Last):</span><span>${escapeHtml(formatDateText(row["Last Chance"]) || "—")}</span>
+        </div>
+      </td>
+      <td>
+        <div class="date-grid">
+          <span>Save Date:</span><span>${escapeHtml(formatDateText(row["Save the Date Teacher Date"]) || "—")}</span>
+          <span>Mid Event:</span><span>${escapeHtml(formatDateText(row["Mid Event Teacher Date"]) || "—")}</span>
+          <span>Last Chance:</span><span>${escapeHtml(formatDateText(row["Last Chance Teacher Date"]) || "—")}</span>
+        </div>
+      </td>
+      <td>
+        <span class="due-pill">${escapeHtml(formatDateText(row["Donations Due Date"]) || "—")}</span>
+      </td>
+      <td>
+        ${
+          bulletCount > 0
+            ? `<details class="incentive-details">
+                <summary>${bulletCount} bulleted line${bulletCount === 1 ? "" : "s"}</summary>
+                <div class="incentive-preview">${escapeHtml(bullets)}</div>
+              </details>`
+            : `<span class="mini-meta">No incentives</span>`
+        }
+        <div class="link-badges">
+          ${
+            friendlyUrl
+              ? `<a class="mini-tag" href="${escapeHtml(friendlyUrl)}" target="_blank" rel="noopener noreferrer">Friendly URL ↗</a>`
+              : `<span class="mini-tag missing">No URL</span>`
+          }
+          ${
+            driveUrl
+              ? `<a class="mini-tag" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">Drive Folder ↗</a>`
+              : `<span class="mini-tag missing">No Drive Link</span>`
+          }
+        </div>
+      </td>
+      <td>
+        <button type="button" class="btn btn-ghost btn-sm open-school-preview-btn" data-idx="${idx}">
+          Live Preview
+        </button>
+      </td>
+    </tr>
+  `;
 }
 
 function renderSchoolsTable() {
@@ -636,77 +1031,24 @@ function renderSchoolsTable() {
 
   emptyEl.classList.add("hidden");
   wrapEl.classList.remove("hidden");
-
-  tbody.innerHTML = state.schools
-    .map((row, idx) => {
-      const schoolName = cleanStr(row["School Name"]);
-      const volunteer = cleanStr(row["Volunteer Name"]);
-      const comms = cleanStr(row["Comms Name"]);
-      const bullets = formatIncentives(row["Incentives"]);
-      const bulletCount = bullets ? bullets.split("\n").length : 0;
-      const friendlyUrl = cleanStr(row["Friendly URL"]);
-      const driveUrl = cleanStr(row["Google Drive Folder Link"]);
-
-      return `
-        <tr>
-          <td class="col-check">
-            <input type="checkbox" class="school-row-check" data-idx="${idx}" ${row._selected ? "checked" : ""} aria-label="Select ${escapeHtml(schoolName)}" />
-          </td>
-          <td>
-            <div class="school-title">${escapeHtml(schoolName)}</div>
-          </td>
-          <td>
-            <div class="mini-meta">
-              <div><strong>Volunteer:</strong> ${escapeHtml(volunteer || "—")}</div>
-              <div><strong>Comms:</strong> ${escapeHtml(comms || "—")}</div>
-            </div>
-          </td>
-          <td>
-            <div class="date-grid">
-              <span>Email 1 / Staff:</span><span>${escapeHtml(formatDateText(row["Save the Date"]) || "—")}</span>
-              <span>Email 2 (Kickoff):</span><span>${escapeHtml(formatDateText(row["Kickoff Date"]) || "—")}</span>
-              <span>Email 3 (Mid):</span><span>${escapeHtml(formatDateText(row["Mid Event"]) || "—")}</span>
-              <span>Email 4 (Last):</span><span>${escapeHtml(formatDateText(row["Last Chance"]) || "—")}</span>
-            </div>
-          </td>
-          <td>
-            <div class="date-grid">
-              <span>Save Date:</span><span>${escapeHtml(formatDateText(row["Save the Date Teacher Date"]) || "—")}</span>
-              <span>Mid Event:</span><span>${escapeHtml(formatDateText(row["Mid Event Teacher Date"]) || "—")}</span>
-              <span>Last Chance:</span><span>${escapeHtml(formatDateText(row["Last Chance Teacher Date"]) || "—")}</span>
-            </div>
-          </td>
-          <td>
-            <span class="due-pill">${escapeHtml(formatDateText(row["Donations Due Date"]) || "—")}</span>
-          </td>
-          <td>
-            ${
-              bulletCount > 0
-                ? `<details class="incentive-details">
-                    <summary>${bulletCount} bulleted line${bulletCount === 1 ? "" : "s"}</summary>
-                    <div class="incentive-preview">${escapeHtml(bullets)}</div>
-                  </details>`
-                : `<span class="mini-meta">No incentives</span>`
-            }
-            <div class="link-badges">
-              ${
-                friendlyUrl
-                  ? `<a class="mini-tag" href="${escapeHtml(friendlyUrl)}" target="_blank" rel="noopener noreferrer">Friendly URL ↗</a>`
-                  : `<span class="mini-tag missing">No URL</span>`
-              }
-              ${
-                driveUrl
-                  ? `<a class="mini-tag" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">Drive Folder ↗</a>`
-                  : `<span class="mini-tag missing">No Drive Link</span>`
-              }
-            </div>
-          </td>
-        </tr>
-      `;
-    })
-    .join("");
-
+  tbody.innerHTML = state.schools.map((row, idx) => buildSchoolRowHtml(row, idx)).join("");
   syncSelectedSchoolsCount();
+}
+
+function refreshSingleSchoolTableRow(idx) {
+  const tr = document.querySelector(`#schoolsTableBody tr[data-school-row="${idx}"]`);
+  if (!tr || !state.schools[idx]) return;
+  const temp = document.createElement("tbody");
+  temp.innerHTML = buildSchoolRowHtml(state.schools[idx], idx).trim();
+  const nextTr = temp.firstElementChild;
+  if (nextTr) tr.replaceWith(nextTr);
+}
+
+function updatePreviewingRowHighlight() {
+  document.querySelectorAll("#schoolsTableBody tr[data-school-row]").forEach((tr) => {
+    const rIdx = Number(tr.getAttribute("data-school-row"));
+    tr.classList.toggle("is-previewing-row", rIdx === state.preview.schoolIdx);
+  });
 }
 
 function syncSelectedSchoolsCount() {
@@ -720,55 +1062,401 @@ function syncSelectedSchoolsCount() {
 
 function updateGenerateButtonState() {
   const selectedCount = state.schools.filter((s) => s._selected).length;
-  const templateCount = state.templates.size;
+  const enabledTemplatesCount = getOrderedTemplates({ includeDisabledGroups: false }).length;
   const btn = document.getElementById("generateBtn");
   const label = document.getElementById("generateBtnLabel");
 
-  btn.disabled = selectedCount === 0 || templateCount === 0;
-  if (selectedCount > 0 && templateCount > 0) {
-    const totalDocs = selectedCount * templateCount;
+  btn.disabled = selectedCount === 0 || enabledTemplatesCount === 0;
+  if (selectedCount > 0 && enabledTemplatesCount > 0) {
+    const totalDocs = selectedCount * enabledTemplatesCount;
     label.textContent = `Generate ${totalDocs} Document${totalDocs === 1 ? "" : "s"}`;
   } else {
     label.textContent = "Generate Documents";
   }
 }
 
-// ---------------- Generation & Output Actions ----------------
+// ---------------- Live Preview Studio & Inline Field Editor ----------------
 
-function orderedTemplateEntries() {
-  const lowerMap = new Map();
-  for (const [name, buf] of state.templates.entries()) {
-    lowerMap.set(name.toLowerCase(), { name, buf });
-  }
-
-  const ordered = [];
-  const used = new Set();
-
-  for (const exp of EXPECTED_TEMPLATES) {
-    const found = lowerMap.get(exp.name.toLowerCase());
-    if (found) {
-      ordered.push({ name: exp.name, buf: found.buf, dateCol: exp.dateCol });
-      used.add(exp.name.toLowerCase());
+function revokeActivePreviewBlobs() {
+  for (const url of state.preview.activeBlobUrls) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch (_) {
+      // Ignore already revoked URLs
     }
   }
+  state.preview.activeBlobUrls = [];
+}
 
-  for (const [lower, item] of lowerMap.entries()) {
-    if (!used.has(lower)) {
-      ordered.push({
-        name: item.name,
-        buf: item.buf,
-        dateCol: getDateColumnForTemplate(item.name),
+function collectBlobUrlsFromContainers(renderEl, styleEl) {
+  const urls = new Set();
+  renderEl.querySelectorAll("[src]").forEach((el) => {
+    const src = el.getAttribute("src") || "";
+    if (src.startsWith("blob:")) urls.add(src);
+  });
+  const cssText = styleEl ? styleEl.textContent || "" : "";
+  const matches = cssText.matchAll(/blob:[^)"'\s]+/g);
+  for (const m of matches) {
+    urls.add(m[0]);
+  }
+  return Array.from(urls);
+}
+
+function setSyncStatus(mode, text) {
+  const wrap = document.getElementById("previewSyncStatus");
+  const label = document.getElementById("previewSyncLabel");
+  wrap.classList.remove("is-rendering", "is-error");
+  if (mode === "rendering") wrap.classList.add("is-rendering");
+  if (mode === "error") wrap.classList.add("is-error");
+  label.textContent = text;
+}
+
+function syncSchoolDropdownOptions() {
+  const schoolSelect = document.getElementById("previewSchoolSelect");
+  if (state.schools.length === 0) {
+    schoolSelect.disabled = true;
+    schoolSelect.innerHTML = `<option value="">Upload Comms Merge.xlsx first...</option>`;
+    return;
+  }
+
+  if (state.preview.schoolIdx < 0 || state.preview.schoolIdx >= state.schools.length) {
+    state.preview.schoolIdx = 0;
+  }
+
+  schoolSelect.disabled = false;
+  schoolSelect.innerHTML = state.schools
+    .map((row, idx) => {
+      const name = cleanStr(row["School Name"]) || `School ${idx + 1}`;
+      const modCount = row._modifiedCols ? row._modifiedCols.size : 0;
+      const suffix = modCount > 0 ? ` • (${modCount} edited)` : "";
+      return `<option value="${idx}" ${idx === state.preview.schoolIdx ? "selected" : ""}>${escapeHtml(name + suffix)}</option>`;
+    })
+    .join("");
+}
+
+function syncTemplateDropdownOptions() {
+  const tmplSelect = document.getElementById("previewTemplateSelect");
+  const prevBtn = document.getElementById("prevTemplateBtn");
+  const nextBtn = document.getElementById("nextTemplateBtn");
+
+  const allTemplates = getOrderedTemplates({ includeDisabledGroups: true });
+  if (allTemplates.length === 0) {
+    state.preview.templateId = "";
+    tmplSelect.disabled = true;
+    prevBtn.disabled = true;
+    nextBtn.disabled = true;
+    tmplSelect.innerHTML = `<option value="">Upload .docx templates first...</option>`;
+    return;
+  }
+
+  if (!state.templates.has(state.preview.templateId)) {
+    state.preview.templateId = allTemplates[0].id;
+  }
+
+  const groups = [
+    { key: "school", label: "School Package Templates (School/)" },
+    { key: "secretary", label: "Secretary Emails (School/Secretary Emails/)" },
+    { key: "extra", label: "Additional Custom Templates" },
+  ];
+
+  const htmlGroups = [];
+  for (const g of groups) {
+    const items = allTemplates.filter((t) => t.category === g.key);
+    if (items.length === 0) continue;
+    const opts = items
+      .map(
+        (t) =>
+          `<option value="${escapeHtml(t.id)}" ${t.id === state.preview.templateId ? "selected" : ""}>${escapeHtml(t.name)}</option>`
+      )
+      .join("");
+    htmlGroups.push(`<optgroup label="${escapeHtml(g.label)}">${opts}</optgroup>`);
+  }
+
+  tmplSelect.disabled = false;
+  tmplSelect.innerHTML = htmlGroups.join("");
+  prevBtn.disabled = allTemplates.length <= 1;
+  nextBtn.disabled = allTemplates.length <= 1;
+}
+
+function populateEditorInputsForActiveSchool() {
+  const hasSchools = state.schools.length > 0;
+  const noticeEl = document.getElementById("editorNoSchoolNotice");
+  const fieldsContainer = document.getElementById("editorFieldsContainer");
+  const modBadge = document.getElementById("editorModifiedBadge");
+  const resetBtn = document.getElementById("resetSchoolBtn");
+
+  noticeEl.classList.toggle("hidden", hasSchools);
+  fieldsContainer.classList.toggle("editor-disabled", !hasSchools);
+
+  const inputs = fieldsContainer.querySelectorAll("[data-col]");
+  if (!hasSchools) {
+    inputs.forEach((inp) => {
+      inp.value = "";
+      inp.disabled = true;
+      inp.closest(".editor-field")?.classList.remove("is-modified");
+    });
+    modBadge.classList.add("hidden");
+    resetBtn.classList.add("hidden");
+    return;
+  }
+
+  const row = state.schools[state.preview.schoolIdx];
+  inputs.forEach((inp) => {
+    inp.disabled = false;
+    const col = inp.getAttribute("data-col");
+    const isDate = inp.getAttribute("data-kind") === "date";
+    inp.value = isDate ? toIsoDateInputValue(row[col]) : cleanStr(row[col]);
+    inp.closest(".editor-field")?.classList.toggle("is-modified", row._modifiedCols.has(col));
+  });
+
+  updateEditorModifiedSummary(row);
+}
+
+function updateEditorModifiedSummary(row) {
+  const modBadge = document.getElementById("editorModifiedBadge");
+  const resetBtn = document.getElementById("resetSchoolBtn");
+  const modCount = row && row._modifiedCols ? row._modifiedCols.size : 0;
+
+  if (modCount > 0) {
+    modBadge.textContent = `${modCount} edited`;
+    modBadge.classList.remove("hidden");
+    resetBtn.classList.remove("hidden");
+  } else {
+    modBadge.classList.add("hidden");
+    resetBtn.classList.add("hidden");
+  }
+}
+
+function updateStudioPathBar() {
+  const pathBar = document.getElementById("studioPathBar");
+  const pathText = document.getElementById("previewOutputPathText");
+  const dlBtn = document.getElementById("downloadSinglePreviewBtn");
+
+  const tmpl = state.templates.get(state.preview.templateId);
+  if (!tmpl) {
+    pathBar.classList.add("hidden");
+    dlBtn.disabled = true;
+    return;
+  }
+
+  pathBar.classList.remove("hidden");
+  dlBtn.disabled = false;
+
+  const row = state.schools[state.preview.schoolIdx] || null;
+  const mergeInfo = row ? buildReplacements(row) : null;
+  const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
+  pathText.textContent = spec.fullRelPath;
+}
+
+function syncLiveStudioControls({ reloadEditor = true, triggerRender = true } = {}) {
+  syncSchoolDropdownOptions();
+  syncTemplateDropdownOptions();
+  renderTemplateChecklists();
+  updatePreviewingRowHighlight();
+
+  const hasTemplate = state.templates.size > 0 && state.templates.has(state.preview.templateId);
+  document.getElementById("studioEmptyState").classList.toggle("hidden", hasTemplate);
+  document.getElementById("studioWorkspace").classList.toggle("hidden", !hasTemplate);
+
+  if (reloadEditor) {
+    populateEditorInputsForActiveSchool();
+  }
+  updateStudioPathBar();
+
+  if (triggerRender && hasTemplate) {
+    renderLivePreviewNow();
+  }
+}
+
+function scheduleLivePreviewRender(delayMs = 130) {
+  if (state.preview.debounceTimer) {
+    clearTimeout(state.preview.debounceTimer);
+  }
+  setSyncStatus("rendering", "Updating preview...");
+  state.preview.debounceTimer = setTimeout(() => {
+    state.preview.debounceTimer = null;
+    renderLivePreviewNow();
+  }, delayMs);
+}
+
+async function renderLivePreviewNow() {
+  const tmpl = state.templates.get(state.preview.templateId);
+  const renderEl = document.getElementById("docxRenderContainer");
+  const styleEl = document.getElementById("docxStyleContainer");
+  const docPane = document.getElementById("studioDocPane");
+
+  if (!tmpl || typeof window.docx === "undefined") return;
+
+  const seq = ++state.preview.renderSeq;
+  const sameTemplate = state.preview.lastRenderedTemplateId === tmpl.id;
+  const savedScrollTop = sameTemplate ? docPane.scrollTop : 0;
+
+  setSyncStatus("rendering", "Rendering Word preview...");
+
+  try {
+    const row = state.schools[state.preview.schoolIdx] || null;
+    let docBytes;
+    if (row) {
+      const mergeInfo = buildReplacements(row);
+      docBytes = await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: true });
+    } else {
+      docBytes = tmpl.buf;
+    }
+
+    if (seq !== state.preview.renderSeq) return;
+
+    // Render into off-DOM staging containers first so swapping is flicker-free
+    const stagingBody = document.createElement("div");
+    const stagingStyle = document.createElement("div");
+
+    await window.docx.renderAsync(docBytes, stagingBody, stagingStyle, {
+      className: "docx",
+      inWrapper: true,
+      ignoreWidth: false,
+      ignoreHeight: false,
+      ignoreFonts: false,
+      breakPages: true,
+      renderHeaders: true,
+      renderFooters: true,
+    });
+
+    if (seq !== state.preview.renderSeq) {
+      // Discard stale render's blob URLs immediately
+      collectBlobUrlsFromContainers(stagingBody, stagingStyle).forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch (_) {}
       });
+      return;
+    }
+
+    // Enhance hyperlinks inside rendered preview so they open safely in a new tab
+    stagingBody.querySelectorAll("a[href]").forEach((a) => {
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+      const href = a.getAttribute("href") || "";
+      if (href) {
+        a.setAttribute("title", `Opens: ${href}`);
+      }
+    });
+
+    revokeActivePreviewBlobs();
+    styleEl.replaceChildren(...stagingStyle.childNodes);
+    renderEl.replaceChildren(...stagingBody.childNodes);
+    state.preview.activeBlobUrls = collectBlobUrlsFromContainers(renderEl, styleEl);
+    state.preview.lastRenderedTemplateId = tmpl.id;
+
+    docPane.scrollTop = savedScrollTop;
+    setSyncStatus("ok", row ? "Live merged preview up to date" : "Showing raw template");
+  } catch (err) {
+    if (seq !== state.preview.renderSeq) return;
+    console.error("Live preview render failed:", err);
+    setSyncStatus("error", `Preview error: ${err.message || err}`);
+  }
+}
+
+function handleInlineEditorInput(inputEl) {
+  const row = state.schools[state.preview.schoolIdx];
+  if (!row) return;
+
+  const col = inputEl.getAttribute("data-col");
+  const isDate = inputEl.getAttribute("data-kind") === "date";
+  const rawVal = inputEl.value;
+
+  if (isDate) {
+    const origIso = toIsoDateInputValue(row._original[col]);
+    const nextIso = rawVal.trim();
+    if (nextIso === origIso) {
+      row[col] = row._original[col];
+      row._modifiedCols.delete(col);
+    } else {
+      row[col] = nextIso || null;
+      row._modifiedCols.add(col);
+    }
+  } else {
+    const origStr = cleanStr(row._original[col]);
+    const nextStr = cleanStr(rawVal);
+    if (nextStr === origStr) {
+      row[col] = row._original[col];
+      row._modifiedCols.delete(col);
+    } else {
+      row[col] = rawVal;
+      row._modifiedCols.add(col);
     }
   }
 
-  return ordered;
+  inputEl.closest(".editor-field")?.classList.toggle("is-modified", row._modifiedCols.has(col));
+  updateEditorModifiedSummary(row);
+  refreshSingleSchoolTableRow(state.preview.schoolIdx);
+  syncSchoolDropdownOptions();
+  updateStudioPathBar();
+  scheduleLivePreviewRender(130);
+}
+
+function resetActiveSchoolOverrides() {
+  const row = state.schools[state.preview.schoolIdx];
+  if (!row || !row._original) return;
+
+  for (const col of Array.from(row._modifiedCols)) {
+    row[col] = row._original[col];
+  }
+  row._modifiedCols.clear();
+
+  populateEditorInputsForActiveSchool();
+  refreshSingleSchoolTableRow(state.preview.schoolIdx);
+  syncSchoolDropdownOptions();
+  updateStudioPathBar();
+  renderLivePreviewNow();
+}
+
+async function downloadCurrentPreviewDocx() {
+  const tmpl = state.templates.get(state.preview.templateId);
+  if (!tmpl) return;
+
+  const row = state.schools[state.preview.schoolIdx] || null;
+  const mergeInfo = row ? buildReplacements(row) : null;
+  const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
+
+  const bytes = mergeInfo
+    ? await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: false })
+    : new Uint8Array(tmpl.buf);
+
+  const blob = new Blob([bytes], {
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  });
+  triggerBlobDownload(blob, spec.outputName);
+}
+
+function openStudioForSchoolAndTemplate(schoolIdx, templateId = null) {
+  if (typeof schoolIdx === "number" && schoolIdx >= 0 && schoolIdx < state.schools.length) {
+    state.preview.schoolIdx = schoolIdx;
+  }
+  if (templateId && state.templates.has(templateId)) {
+    state.preview.templateId = templateId;
+  }
+  syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
+  document.getElementById("liveStudioSection").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// ---------------- Batch Generation & Output Actions ----------------
+
+function allocateUniqueFolderName(baseFolder, usedFoldersLower) {
+  let candidate = baseFolder || "School";
+  let suffix = 2;
+  while (usedFoldersLower.has(candidate.toLowerCase())) {
+    candidate = `${baseFolder} (${suffix})`;
+    suffix++;
+  }
+  usedFoldersLower.add(candidate.toLowerCase());
+  return candidate;
 }
 
 async function runGeneration() {
-  const selectedSchools = state.schools.filter((s) => s._selected);
-  const templates = orderedTemplateEntries();
-  if (selectedSchools.length === 0 || templates.length === 0) return;
+  const selectedEntries = state.schools
+    .map((row, schoolIdx) => ({ row, schoolIdx }))
+    .filter(({ row }) => row._selected);
+  const templates = getOrderedTemplates({ includeDisabledGroups: false });
+  if (selectedEntries.length === 0 || templates.length === 0) return;
 
   const generateBtn = document.getElementById("generateBtn");
   const progressWrap = document.getElementById("progressBarWrap");
@@ -783,32 +1471,38 @@ async function runGeneration() {
   progressWrap.classList.remove("hidden");
   progressFill.style.width = "0%";
 
-  const totalTasks = selectedSchools.length * templates.length;
+  const totalTasks = selectedEntries.length * templates.length;
   let completed = 0;
 
   const masterZip = new JSZip();
   const generatedSchools = [];
+  const usedFoldersLower = new Set();
 
   try {
-    for (const row of selectedSchools) {
+    for (const { row, schoolIdx } of selectedEntries) {
       const mergeInfo = buildReplacements(row);
-      const schoolFolderZip = masterZip.folder(mergeInfo.safeSchoolName);
+      const uniqueFolderName = allocateUniqueFolderName(mergeInfo.safeSchoolName, usedFoldersLower);
+      const schoolFolderZip = masterZip.folder(uniqueFolderName);
       const schoolFiles = [];
 
       for (const tmpl of templates) {
         progressText.textContent = `Merging ${mergeInfo.schoolName} — ${tmpl.name}...`;
-        const docxBytes = await generateMergedDocx(tmpl.buf, mergeInfo);
+        const docxBytes = await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: false });
+        const spec = resolveOutputFileSpec(tmpl, row, mergeInfo, uniqueFolderName);
 
-        let outputName = tmpl.name.replace(/SCHOOL/g, mergeInfo.safeSchoolName);
-        if (tmpl.dateCol) {
-          const fileDate = formatDateFilename(row[tmpl.dateCol]);
-          if (fileDate) {
-            outputName = outputName.replace(/Mth00/g, fileDate).replace(/Mon00/g, fileDate);
-          }
+        if (spec.subfolder) {
+          schoolFolderZip.folder(spec.subfolder).file(spec.outputName, docxBytes);
+        } else {
+          schoolFolderZip.file(spec.outputName, docxBytes);
         }
 
-        schoolFolderZip.file(outputName, docxBytes);
-        schoolFiles.push({ name: outputName, bytes: docxBytes });
+        schoolFiles.push({
+          name: spec.outputName,
+          subfolder: spec.subfolder,
+          relPath: spec.relPathInSchool,
+          templateId: tmpl.id,
+          bytes: docxBytes,
+        });
 
         completed++;
         const pct = Math.round((completed / totalTasks) * 100);
@@ -817,8 +1511,9 @@ async function runGeneration() {
       }
 
       generatedSchools.push({
+        schoolIdx,
         schoolName: mergeInfo.schoolName,
-        folderName: mergeInfo.safeSchoolName,
+        folderName: uniqueFolderName,
         files: schoolFiles,
       });
     }
@@ -845,6 +1540,30 @@ async function runGeneration() {
   }
 }
 
+function renderFileGroupListHtml(filesWithIndices, sIdx) {
+  return `
+    <ul class="file-list">
+      ${filesWithIndices
+        .map(
+          ({ f, fIdx }) => `
+          <li class="file-row">
+            <span class="file-row-name" title="${escapeHtml(f.relPath)}">${escapeHtml(f.name)}</span>
+            <div class="file-row-actions">
+              <button type="button" class="btn btn-ghost btn-sm preview-generated-docx" data-sidx="${sIdx}" data-fidx="${fIdx}">
+                Preview
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm download-single-docx" data-sidx="${sIdx}" data-fidx="${fIdx}">
+                Download
+              </button>
+            </div>
+          </li>
+        `
+        )
+        .join("")}
+    </ul>
+  `;
+}
+
 function renderOutputSection() {
   const summaryEl = document.getElementById("outputSummaryText");
   const listEl = document.getElementById("outputSchoolsList");
@@ -858,36 +1577,43 @@ function renderOutputSection() {
   }
 
   listEl.innerHTML = state.generatedSchools
-    .map(
-      (school, sIdx) => `
-      <div class="school-output-card">
-        <div class="school-output-header">
-          <div class="school-output-title">
-            <span class="folder-icon" aria-hidden="true">📁</span>
-            <span>${escapeHtml(school.folderName)}</span>
-            <span class="count-pill">${school.files.length} files</span>
+    .map((school, sIdx) => {
+      const indexedFiles = school.files.map((f, fIdx) => ({ f, fIdx }));
+      const rootFiles = indexedFiles.filter(({ f }) => !f.subfolder);
+      const secFiles = indexedFiles.filter(({ f }) => f.subfolder === "Secretary Emails");
+
+      return `
+        <div class="school-output-card">
+          <div class="school-output-header">
+            <div class="school-output-title">
+              <span class="folder-icon" aria-hidden="true">📁</span>
+              <span>${escapeHtml(school.folderName)}</span>
+              <span class="count-pill">${school.files.length} files</span>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm download-school-zip" data-sidx="${sIdx}">
+              Download School .zip
+            </button>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm download-school-zip" data-sidx="${sIdx}">
-            Download School .zip
-          </button>
-        </div>
-        <ul class="file-list">
-          ${school.files
-            .map(
-              (f, fIdx) => `
-              <li class="file-row">
-                <span class="file-row-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
-                <button type="button" class="btn btn-ghost btn-sm download-single-docx" data-sidx="${sIdx}" data-fidx="${fIdx}">
-                  Download
-                </button>
-              </li>
+
+          ${rootFiles.length > 0 ? renderFileGroupListHtml(rootFiles, sIdx) : ""}
+
+          ${
+            secFiles.length > 0
+              ? `
+              <div class="subfolder-output-block">
+                <div class="subfolder-output-header">
+                  <span class="folder-icon" aria-hidden="true">📂</span>
+                  <span>Secretary Emails/</span>
+                  <span class="count-pill">${secFiles.length} files</span>
+                </div>
+                ${renderFileGroupListHtml(secFiles, sIdx)}
+              </div>
             `
-            )
-            .join("")}
-        </ul>
-      </div>
-    `
-    )
+              : ""
+          }
+        </div>
+      `;
+    })
     .join("");
 }
 
@@ -915,15 +1641,28 @@ async function saveDirectlyToFolder() {
       const schoolDirHandle = await rootDirHandle.getDirectoryHandle(school.folderName, {
         create: true,
       });
+      const subDirCache = new Map();
+
       for (const f of school.files) {
         try {
-          const fileHandle = await schoolDirHandle.getFileHandle(f.name, { create: true });
+          let targetDirHandle = schoolDirHandle;
+          if (f.subfolder) {
+            if (!subDirCache.has(f.subfolder)) {
+              const subHandle = await schoolDirHandle.getDirectoryHandle(f.subfolder, {
+                create: true,
+              });
+              subDirCache.set(f.subfolder, subHandle);
+            }
+            targetDirHandle = subDirCache.get(f.subfolder);
+          }
+
+          const fileHandle = await targetDirHandle.getFileHandle(f.name, { create: true });
           const writable = await fileHandle.createWritable();
           await writable.write(f.bytes);
           await writable.close();
           writtenCount++;
         } catch (fileErr) {
-          skipped.push(`${school.folderName}/${f.name}`);
+          skipped.push(`${school.folderName}/${f.relPath}`);
         }
       }
     }
@@ -934,7 +1673,7 @@ async function saveDirectlyToFolder() {
       banner.textContent = `Saved ${writtenCount} files to "${rootDirHandle.name}". Skipped ${skipped.length} locked file(s) (close in Word to overwrite): ${skipped.join(", ")}`;
     } else {
       banner.classList.add("status-ok");
-      banner.textContent = `Saved all ${writtenCount} documents into school subfolders inside "${rootDirHandle.name}".`;
+      banner.textContent = `Saved all ${writtenCount} documents (including Secretary Emails subfolders) inside "${rootDirHandle.name}".`;
     }
   } catch (err) {
     if (err && err.name === "AbortError") return;
@@ -969,17 +1708,30 @@ function wireDropzone(el, onDropEntries) {
   });
 }
 
+function stepPreviewTemplate(delta) {
+  const allTemplates = getOrderedTemplates({ includeDisabledGroups: true });
+  if (allTemplates.length <= 1) return;
+  const curIdx = allTemplates.findIndex((t) => t.id === state.preview.templateId);
+  const nextIdx = (curIdx + delta + allTemplates.length) % allTemplates.length;
+  state.preview.templateId = allTemplates[nextIdx].id;
+  syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
+}
+
 function initApp() {
-  if (typeof window.XLSX === "undefined" || typeof window.JSZip === "undefined") {
+  if (
+    typeof window.XLSX === "undefined" ||
+    typeof window.JSZip === "undefined" ||
+    typeof window.docx === "undefined"
+  ) {
     const statusEl = document.getElementById("excelStatus");
     statusEl.classList.remove("hidden");
     statusEl.classList.add("status-err");
     statusEl.textContent =
-      "Required libraries (SheetJS / JSZip) could not be loaded from vendor/. Verify vendor/xlsx.full.min.js and vendor/jszip.min.js are present.";
+      "Required libraries (SheetJS / JSZip / docx-preview) could not be loaded from vendor/. Verify vendor/*.min.js files are present.";
     return;
   }
 
-  renderTemplateChecklist();
+  renderTemplateChecklists();
 
   // Quick Load inputs
   document.getElementById("projectFolderInput").addEventListener("change", async (e) => {
@@ -995,7 +1747,8 @@ function initApp() {
     const f = e.target.files && e.target.files[0];
     if (f) {
       await ingestZipArchive(f);
-      renderTemplateChecklist();
+      renderTemplateChecklists();
+      syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
       updateGenerateButtonState();
     }
     e.target.value = "";
@@ -1010,10 +1763,10 @@ function initApp() {
     e.target.value = "";
   });
 
-  // Individual Templates inputs
+  // Individual & Folder Template inputs
   document.getElementById("templatesInput").addEventListener("change", async (e) => {
     const files = Array.from(e.target.files || []).map((f) => ({ file: f, path: f.name }));
-    await ingestFilesList(files);
+    await ingestFilesList(files, null);
     e.target.value = "";
   });
 
@@ -1022,22 +1775,72 @@ function initApp() {
       file: f,
       path: f.webkitRelativePath || f.name,
     }));
-    await ingestFilesList(files);
+    await ingestFilesList(files, "school");
     e.target.value = "";
+  });
+
+  document.getElementById("secretaryFolderInput").addEventListener("change", async (e) => {
+    const files = Array.from(e.target.files || []).map((f) => ({
+      file: f,
+      path: f.webkitRelativePath || f.name,
+    }));
+    await ingestFilesList(files, "secretary");
+    e.target.value = "";
+  });
+
+  // Template Group Checkboxes
+  document.getElementById("includeSchoolTemplates").addEventListener("change", (e) => {
+    state.groupToggles.school = e.target.checked;
+    renderTemplateChecklists();
+    updateGenerateButtonState();
+  });
+
+  document.getElementById("includeSecretaryTemplates").addEventListener("change", (e) => {
+    state.groupToggles.secretary = e.target.checked;
+    renderTemplateChecklists();
+    updateGenerateButtonState();
+  });
+
+  document.getElementById("includeExtraTemplates").addEventListener("change", (e) => {
+    state.groupToggles.extra = e.target.checked;
+    renderTemplateChecklists();
+    updateGenerateButtonState();
+  });
+
+  // Click any loaded template chip in Step 2 to preview it immediately
+  document.querySelector(".template-groups-stack").addEventListener("click", (e) => {
+    const chip = e.target.closest(".template-item[data-template-id]");
+    if (!chip) return;
+    const tid = chip.getAttribute("data-template-id");
+    openStudioForSchoolAndTemplate(state.preview.schoolIdx, tid);
+  });
+
+  document.querySelector(".template-groups-stack").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" && e.key !== " ") return;
+    const chip = e.target.closest(".template-item[data-template-id]");
+    if (!chip) return;
+    e.preventDefault();
+    openStudioForSchoolAndTemplate(state.preview.schoolIdx, chip.getAttribute("data-template-id"));
   });
 
   document.getElementById("clearTemplatesBtn").addEventListener("click", () => {
     state.templates.clear();
-    renderTemplateChecklist();
+    state.preview.templateId = "";
+    state.preview.lastRenderedTemplateId = "";
+    revokeActivePreviewBlobs();
+    document.getElementById("docxRenderContainer").replaceChildren();
+    document.getElementById("docxStyleContainer").replaceChildren();
+    renderTemplateChecklists();
+    syncLiveStudioControls({ reloadEditor: false, triggerRender: false });
     updateGenerateButtonState();
   });
 
   // Drag-and-drop zones
-  wireDropzone(document.getElementById("bundleDropzone"), ingestFilesList);
-  wireDropzone(document.getElementById("excelDropzone"), ingestFilesList);
-  wireDropzone(document.getElementById("templatesDropzone"), ingestFilesList);
+  wireDropzone(document.getElementById("bundleDropzone"), (entries) => ingestFilesList(entries));
+  wireDropzone(document.getElementById("excelDropzone"), (entries) => ingestFilesList(entries));
+  wireDropzone(document.getElementById("templatesDropzone"), (entries) => ingestFilesList(entries));
 
-  // School selection checkboxes
+  // School selection checkboxes & Live Preview button in Step 3
   document.getElementById("selectAllSchools").addEventListener("change", (e) => {
     const checked = e.target.checked;
     state.schools.forEach((s) => {
@@ -1059,10 +1862,61 @@ function initApp() {
     }
   });
 
+  document.getElementById("schoolsTableBody").addEventListener("click", (e) => {
+    const previewBtn = e.target.closest(".open-school-preview-btn");
+    if (!previewBtn) return;
+    const idx = Number(previewBtn.dataset.idx);
+    openStudioForSchoolAndTemplate(idx, null);
+  });
+
+  // Live Studio Toolbar & Inline Field Overrides
+  document.getElementById("previewSchoolSelect").addEventListener("change", (e) => {
+    const idx = Number(e.target.value);
+    if (!Number.isNaN(idx) && state.schools[idx]) {
+      state.preview.schoolIdx = idx;
+      syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
+    }
+  });
+
+  document.getElementById("previewTemplateSelect").addEventListener("change", (e) => {
+    const tid = e.target.value;
+    if (state.templates.has(tid)) {
+      state.preview.templateId = tid;
+      syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
+    }
+  });
+
+  document.getElementById("prevTemplateBtn").addEventListener("click", () => stepPreviewTemplate(-1));
+  document.getElementById("nextTemplateBtn").addEventListener("click", () => stepPreviewTemplate(1));
+
+  document.getElementById("toggleEditorPaneBtn").addEventListener("click", (e) => {
+    state.preview.editorOpen = !state.preview.editorOpen;
+    const workspace = document.getElementById("studioWorkspace");
+    workspace.classList.toggle("editor-collapsed", !state.preview.editorOpen);
+    e.currentTarget.textContent = state.preview.editorOpen ? "Hide Field Editor" : "Show Field Editor";
+  });
+
+  document.getElementById("fitDocWidthBtn").addEventListener("click", (e) => {
+    state.preview.fitWidth = !state.preview.fitWidth;
+    document.getElementById("docxRenderContainer").classList.toggle("fit-width", state.preview.fitWidth);
+    e.currentTarget.classList.toggle("active-toggle", state.preview.fitWidth);
+  });
+
+  document.getElementById("downloadSinglePreviewBtn").addEventListener("click", downloadCurrentPreviewDocx);
+
+  document.getElementById("editorFieldsContainer").addEventListener("input", (e) => {
+    const target = e.target;
+    if (target && target.hasAttribute("data-col")) {
+      handleInlineEditorInput(target);
+    }
+  });
+
+  document.getElementById("resetSchoolBtn").addEventListener("click", resetActiveSchoolOverrides);
+
   // Generate button
   document.getElementById("generateBtn").addEventListener("click", runGeneration);
 
-  // Output download buttons
+  // Output download & preview buttons
   document.getElementById("downloadAllZipBtn").addEventListener("click", () => {
     if (state.allZipBlob) {
       triggerBlobDownload(state.allZipBlob, "KHC_Communications_Output.zip");
@@ -1072,6 +1926,18 @@ function initApp() {
   document.getElementById("saveToFolderBtn").addEventListener("click", saveDirectlyToFolder);
 
   document.getElementById("outputSchoolsList").addEventListener("click", async (e) => {
+    const previewGenBtn = e.target.closest(".preview-generated-docx");
+    if (previewGenBtn) {
+      const sIdx = Number(previewGenBtn.dataset.sidx);
+      const fIdx = Number(previewGenBtn.dataset.fidx);
+      const school = state.generatedSchools[sIdx];
+      const fileObj = school?.files[fIdx];
+      if (school && fileObj) {
+        openStudioForSchoolAndTemplate(school.schoolIdx, fileObj.templateId);
+      }
+      return;
+    }
+
     const singleBtn = e.target.closest(".download-single-docx");
     if (singleBtn) {
       const sIdx = Number(singleBtn.dataset.sidx);
@@ -1094,7 +1960,11 @@ function initApp() {
         const z = new JSZip();
         const folder = z.folder(school.folderName);
         for (const f of school.files) {
-          folder.file(f.name, f.bytes);
+          if (f.subfolder) {
+            folder.folder(f.subfolder).file(f.name, f.bytes);
+          } else {
+            folder.file(f.name, f.bytes);
+          }
         }
         const blob = await z.generateAsync({ type: "blob", compression: "DEFLATE" });
         triggerBlobDownload(blob, `${school.folderName}.zip`);

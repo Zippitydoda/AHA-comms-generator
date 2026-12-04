@@ -18,14 +18,14 @@
       </div>
       <h1>KHC Communication Merge Studio</h1>
       <p class="hero-subtitle">
-        Upload your <strong>Comms Merge.xlsx</strong> spreadsheet and Word templates (or drop the whole project folder / <code>.zip</code>) to generate ready-to-send school folders right in your browser.
+        Upload your <strong>Comms Merge.xlsx</strong> spreadsheet and Word templates (or drop the whole project folder / <code>.zip</code>) to preview, customize, and generate school communication packages &amp; secretary emails right in your browser.
       </p>
       <div class="privacy-pill">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
           <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
         </svg>
-        100% local in your browser — no files are uploaded to any server
+        100% local &amp; offline-ready — no files are uploaded to any server
       </div>
     </header>
 
@@ -42,7 +42,7 @@
           </div>
           <div class="bundle-copy">
             <h2>Quick Load: Drop your entire folder or <code>.zip</code> here</h2>
-            <p>Drop <code>KHC Communication - Templates</code> (folder or <code>.zip</code>) to load both the Excel sheet and all 8 Word templates at once, or pick them individually below.</p>
+            <p>Drop <code>KHC Communication - Templates</code> (folder or <code>.zip</code>) to load the Excel sheet, all 6 School Package templates, and all 8 Secretary Email templates at once.</p>
           </div>
           <div class="bundle-actions">
             <label class="btn btn-secondary">
@@ -93,9 +93,9 @@
               <span class="step-badge">Step 2</span>
               <h3>Word Templates (<code>.docx</code>)</h3>
             </div>
-            <button type="button" id="clearTemplatesBtn" class="link-btn hidden">Clear</button>
+            <button type="button" id="clearTemplatesBtn" class="link-btn hidden">Clear All</button>
           </div>
-          <p class="card-desc">Upload the 8 <code>SCHOOL - *.docx</code> template files (or select the <code>Templates</code> folder).</p>
+          <p class="card-desc">Load the 6 <code>Templates/</code> package files and/or the 8 <code>Secretary Emails/</code> templates, then toggle which groups to generate.</p>
 
           <div class="template-pickers">
             <label class="drop-area compact">
@@ -110,21 +110,60 @@
               </div>
               <div class="drop-text">
                 <strong>Choose or drag <code>.docx</code> files</strong>
-                <span>Select multiple Word templates</span>
+                <span>Auto-sorts School &amp; Secretary templates</span>
               </div>
             </label>
-            <label class="btn btn-secondary folder-btn">
-              Pick Templates Folder
-              <input type="file" id="templatesFolderInput" webkitdirectory directory multiple hidden />
-            </label>
+            <div class="folder-picker-stack">
+              <label class="btn btn-secondary btn-sm folder-btn">
+                Templates Folder
+                <input type="file" id="templatesFolderInput" webkitdirectory directory multiple hidden />
+              </label>
+              <label class="btn btn-secondary btn-sm folder-btn">
+                Secretary Folder
+                <input type="file" id="secretaryFolderInput" webkitdirectory directory multiple hidden />
+              </label>
+            </div>
           </div>
 
-          <div class="template-checklist-wrap">
-            <div class="checklist-header">
-              <span>Expected Templates</span>
-              <span id="templateCountBadge" class="count-pill">0 / 8 ready</span>
+          <div class="template-groups-stack">
+            <!-- Group 1: School Package Templates -->
+            <div class="template-checklist-wrap" id="schoolTemplatesGroupWrap">
+              <div class="checklist-header">
+                <label class="group-toggle-label">
+                  <input type="checkbox" id="includeSchoolTemplates" checked />
+                  <span>School Package Templates</span>
+                  <code class="subfolder-hint">School/</code>
+                </label>
+                <span id="templateCountBadge" class="count-pill">0 / 6 ready</span>
+              </div>
+              <ul id="templateChecklist" class="template-checklist"></ul>
             </div>
-            <ul id="templateChecklist" class="template-checklist"></ul>
+
+            <!-- Group 2: Secretary Emails -->
+            <div class="template-checklist-wrap secretary-group" id="secretaryTemplatesGroupWrap">
+              <div class="checklist-header">
+                <label class="group-toggle-label">
+                  <input type="checkbox" id="includeSecretaryTemplates" checked />
+                  <span>Secretary Emails</span>
+                  <code class="subfolder-hint">School/Secretary Emails/</code>
+                </label>
+                <span id="secretaryCountBadge" class="count-pill">0 / 8 ready</span>
+              </div>
+              <ul id="secretaryChecklist" class="template-checklist"></ul>
+            </div>
+
+            <!-- Group 3: Extra / Custom Templates (shown only if uploaded) -->
+            <div class="template-checklist-wrap hidden" id="extraTemplatesGroupWrap">
+              <div class="checklist-header">
+                <label class="group-toggle-label">
+                  <input type="checkbox" id="includeExtraTemplates" checked />
+                  <span>Additional Custom Templates</span>
+                  <code class="subfolder-hint">School/</code>
+                </label>
+                <span id="extraCountBadge" class="count-pill">0 loaded</span>
+              </div>
+              <ul id="extraChecklist" class="template-checklist"></ul>
+            </div>
           </div>
         </div>
       </section>
@@ -137,7 +176,7 @@
               <span class="step-badge">Step 3</span>
               <h3>Review Schools &amp; Generate</h3>
             </div>
-            <p class="card-desc">Verify parsed dates (formatted as <code>MMM DD</code> in docs and <code>MMMDD</code> in filenames) and bulleted incentives before generating.</p>
+            <p class="card-desc">Verify schedules, click <strong>Live Preview</strong> on any row to inspect or edit merged fields in real time, then generate all selected packages.</p>
           </div>
 
           <div class="generate-controls">
@@ -160,6 +199,7 @@
               <input type="checkbox" id="selectAllSchools" checked />
               <span>Select all schools (<span id="selectedSchoolsCount">0</span>)</span>
             </label>
+            <span class="toolbar-tip">Tip: Click any template chip above or <strong>Live Preview</strong> below to inspect the merged Word doc.</span>
           </div>
           <div class="table-scroll">
             <table class="schools-table">
@@ -172,6 +212,7 @@
                   <th>Teacher Blurb Dates</th>
                   <th>Due Date</th>
                   <th>Incentives &amp; Links</th>
+                  <th>Preview</th>
                 </tr>
               </thead>
               <tbody id="schoolsTableBody"></tbody>
@@ -186,6 +227,186 @@
           </div>
           <div class="progress-track">
             <div id="progressFill" class="progress-fill"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Real-Time Document Preview & Inline Field Studio -->
+      <section class="card live-studio-section" id="liveStudioSection">
+        <div class="section-top studio-header-row">
+          <div>
+            <div class="card-header">
+              <span class="step-badge studio-badge">Live Preview</span>
+              <h3>Real-Time Document Preview &amp; Inline Editor</h3>
+            </div>
+            <p class="card-desc">Switch schools or templates—or edit fields on the left—to watch the merged Word document update instantly. Changes automatically carry into generated files.</p>
+          </div>
+
+          <div class="studio-header-actions">
+            <button type="button" id="toggleEditorPaneBtn" class="btn btn-ghost btn-sm" title="Show or hide the inline field editor">
+              Hide Field Editor
+            </button>
+            <button type="button" id="fitDocWidthBtn" class="btn btn-ghost btn-sm active-toggle" title="Scale page to fit preview pane">
+              Fit Page Width
+            </button>
+            <button type="button" id="downloadSinglePreviewBtn" class="btn btn-secondary btn-sm" disabled>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="7 10 12 15 17 10"></polyline>
+                <line x1="12" y1="15" x2="12" y2="3"></line>
+              </svg>
+              Download This .docx
+            </button>
+          </div>
+        </div>
+
+        <!-- Selector Toolbar -->
+        <div class="studio-toolbar" id="studioToolbar">
+          <div class="studio-select-group">
+            <label for="previewSchoolSelect">School</label>
+            <select id="previewSchoolSelect" class="studio-select" disabled>
+              <option value="">Upload Comms Merge.xlsx first...</option>
+            </select>
+          </div>
+
+          <div class="studio-select-group template-select-group">
+            <label for="previewTemplateSelect">Template</label>
+            <div class="template-nav-row">
+              <button type="button" id="prevTemplateBtn" class="btn btn-ghost btn-icon" title="Previous template" aria-label="Previous template" disabled>‹</button>
+              <select id="previewTemplateSelect" class="studio-select" disabled>
+                <option value="">Upload .docx templates first...</option>
+              </select>
+              <button type="button" id="nextTemplateBtn" class="btn btn-ghost btn-icon" title="Next template" aria-label="Next template" disabled>›</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Output Path & Live Sync Status Bar -->
+        <div class="studio-path-bar hidden" id="studioPathBar">
+          <div class="studio-path-left">
+            <span class="path-label">Output Path:</span>
+            <code id="previewOutputPathText">—</code>
+          </div>
+          <div class="studio-sync-status" id="previewSyncStatus" aria-live="polite">
+            <span class="sync-dot"></span>
+            <span id="previewSyncLabel">Ready</span>
+          </div>
+        </div>
+
+        <!-- Empty State before Templates are loaded -->
+        <div id="studioEmptyState" class="empty-state">
+          <p>Load your <strong>Word templates (<code>.docx</code>)</strong> and <strong>Comms Merge.xlsx</strong> above to preview merged documents and edit fields in real time.</p>
+        </div>
+
+        <!-- Split Workspace: Inline Overrides Editor + Live Word Page Canvas -->
+        <div id="studioWorkspace" class="studio-workspace hidden">
+          <!-- Left: Live Inline Field Overrides -->
+          <aside class="studio-editor-pane" id="studioEditorPane" aria-label="Inline school field overrides">
+            <div class="editor-pane-header">
+              <div>
+                <h4>Inline Field Overrides</h4>
+                <span id="editorModifiedBadge" class="modified-pill hidden">0 edited</span>
+              </div>
+              <button type="button" id="resetSchoolBtn" class="link-btn hidden" title="Revert all fields for this school back to original spreadsheet values">
+                Reset School
+              </button>
+            </div>
+
+            <div id="editorNoSchoolNotice" class="editor-notice hidden">
+              Previewing unmerged template. Load <code>Comms Merge.xlsx</code> to edit school fields live.
+            </div>
+
+            <div id="editorFieldsContainer" class="editor-fields-scroll">
+              <div class="field-group">
+                <div class="field-group-title">School &amp; Contacts</div>
+                <label class="editor-field">
+                  <span>School Name <code>{{SchoolName}}</code></span>
+                  <input type="text" data-col="School Name" placeholder="e.g. Oak Elementary" />
+                </label>
+                <div class="editor-row-2">
+                  <label class="editor-field">
+                    <span>Secretary / Comms <code>{{COMMSNAME}}</code></span>
+                    <input type="text" data-col="Comms Name" placeholder="Comms Name" />
+                  </label>
+                  <label class="editor-field">
+                    <span>Volunteer <code>{{VolunteerName}}</code></span>
+                    <input type="text" data-col="Volunteer Name" placeholder="Volunteer Name" />
+                  </label>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <div class="field-group-title">Incentives <code>{{Incentives}}</code></div>
+                <label class="editor-field">
+                  <span>One bullet point per line</span>
+                  <textarea rows="4" data-col="Incentives" placeholder="Raise $100 to enter Warmie raffle&#10;Top class gets extra PE party"></textarea>
+                </label>
+              </div>
+
+              <div class="field-group">
+                <div class="field-group-title">Event &amp; Email Dates</div>
+                <div class="editor-row-2">
+                  <label class="editor-field">
+                    <span>Save the Date</span>
+                    <input type="date" data-col="Save the Date" data-kind="date" />
+                  </label>
+                  <label class="editor-field">
+                    <span>Kickoff Date</span>
+                    <input type="date" data-col="Kickoff Date" data-kind="date" />
+                  </label>
+                </div>
+                <div class="editor-row-2">
+                  <label class="editor-field">
+                    <span>Mid Event</span>
+                    <input type="date" data-col="Mid Event" data-kind="date" />
+                  </label>
+                  <label class="editor-field">
+                    <span>Last Chance</span>
+                    <input type="date" data-col="Last Chance" data-kind="date" />
+                  </label>
+                </div>
+                <label class="editor-field">
+                  <span>Donations Due Date <code>{{DonationsDueDate}}</code></span>
+                  <input type="date" data-col="Donations Due Date" data-kind="date" />
+                </label>
+              </div>
+
+              <div class="field-group">
+                <div class="field-group-title">Teacher Blurb Dates (Staff Email)</div>
+                <div class="editor-row-2">
+                  <label class="editor-field">
+                    <span>Save Date (Teacher)</span>
+                    <input type="date" data-col="Save the Date Teacher Date" data-kind="date" />
+                  </label>
+                  <label class="editor-field">
+                    <span>Mid Event (Teacher)</span>
+                    <input type="date" data-col="Mid Event Teacher Date" data-kind="date" />
+                  </label>
+                </div>
+                <label class="editor-field">
+                  <span>Last Chance (Teacher)</span>
+                  <input type="date" data-col="Last Chance Teacher Date" data-kind="date" />
+                </label>
+              </div>
+
+              <div class="field-group">
+                <div class="field-group-title">Hyperlink Targets</div>
+                <label class="editor-field">
+                  <span>Friendly URL (<code>https://replace-me</code>)</span>
+                  <input type="url" data-col="Friendly URL" placeholder="https://www2.heart.org/..." />
+                </label>
+                <label class="editor-field">
+                  <span>Google Drive Folder (<code>https://replace-google-folder</code>)</span>
+                  <input type="url" data-col="Google Drive Folder Link" placeholder="https://drive.google.com/..." />
+                </label>
+              </div>
+            </div>
+          </aside>
+
+          <!-- Right: Live Word Document Canvas -->
+          <div class="studio-doc-pane" id="studioDocPane">
+            <div id="docxStyleContainer"></div>
+            <div id="docxRenderContainer" class="docx-render-stage fit-width"></div>
           </div>
         </div>
       </section>
@@ -225,9 +446,10 @@
     </main>
   </div>
 
-  <!-- Bundled client-side Excel & ZIP libraries (offline-ready) -->
+  <!-- Bundled client-side Excel, ZIP & DOCX Preview libraries (offline-ready) -->
   <script src="vendor/xlsx.full.min.js"></script>
   <script src="vendor/jszip.min.js"></script>
+  <script src="vendor/docx-preview.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
