@@ -20,8 +20,9 @@ Upload a master **Comms Merge (`.xlsx`)** spreadsheet alongside **Word (`.docx`)
   - Inline overrides carry directly into batch generation (with a one-click **Reset School** option to revert to the original Excel values).
 - **Formatting-Safe `.docx` Merge Engine:** Edits OpenXML (`word/document.xml`, headers, footers, and content controls) directly—resolving placeholders case-insensitively even when Word splits `{{Tags}}` across multiple XML text runs—while preserving character formatting and line breaks.
 - **Automatic Hyperlink Replacement:** Rewrites placeholder hyperlink targets inside Word relationship files (`word/_rels/*.rels`) so clickable links point directly to each school's KHC Friendly URL and Google Drive folder.
-- **Flexible Export Options:**
-  - Download a single merged `.docx` straight from the Live Preview toolbar.
+- **Flexible Export Options (`.docx`, `.pdf`, or Both):**
+  - Choose **Word (`.docx`)**, **PDF (`.pdf`)**, or **Both (`.docx` + `.pdf`)** for batch generation—preserving Word layout, embedded images/fonts, smart multi-page breaks, and clickable hyperlinks in every PDF.
+  - Download a single merged `.docx` or `.pdf` straight from the Live Preview toolbar.
   - Download all generated school folders (including `Secretary Emails/` subfolders) as `KHC_Communications_Output.zip`.
   - Write school folders and `Secretary Emails/` subfolders directly to a local `Output` directory (via the File System Access API in Chrome/Edge).
 
@@ -33,7 +34,7 @@ No build step, local server, or installation is required:
 
 1. Clone or download this repository.
 2. Open `index.html` directly in any modern web browser (Chrome, Edge, Firefox, or Safari), or host the repository as a static site (e.g., via GitHub Pages).
-   - **Works Offline:** [SheetJS (`xlsx`)](https://sheetjs.com/), [JSZip](https://stuk.github.io/jszip/), and [docx-preview](https://github.com/VolodymyrBaydalka/docxjs) are bundled locally in `vendor/`, so the app runs without an internet connection.
+   - **Works Offline:** [SheetJS (`xlsx`)](https://sheetjs.com/), [JSZip](https://stuk.github.io/jszip/), [docx-preview](https://github.com/VolodymyrBaydalka/docxjs), [html2canvas](https://html2canvas.hertzen.com/), and [jsPDF](https://github.com/parallax/jsPDF) are all bundled locally in `vendor/`, so the app runs without an internet connection.
 
 ---
 
@@ -114,7 +115,7 @@ The first worksheet of the uploaded `.xlsx` file is read automatically (rows wit
 - `index.html` — Single-page layout with upload dropzones, template group toggles, schools table, and Live Preview Studio.
 - `app.js` — Excel ingestion, OpenXML `.docx` merge engine, `Secretary Emails/` subfolder routing, real-time `docx-preview` rendering, inline field overrides, and ZIP / folder export.
 - `styles.css` — Responsive UI styling, split-pane studio editor, and rendered Word page styling.
-- `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5), `jszip.min.js` (v3.10.1), and `docx-preview.min.js` (v0.3.3) for full offline execution.
+- `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5), `jszip.min.js` (v3.10.1), `docx-preview.min.js` (v0.3.3), `html2canvas.min.js` (v1.4.1), and `jspdf.umd.min.js` (v2.5.2) for full offline execution.
 - `tests/` — Automated zero-dependency Node test suite comparing input `.docx` templates directly against generated `.docx` outputs.
 - `LICENSE` — Apache License 2.0.
 

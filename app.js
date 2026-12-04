@@ -90,7 +90,8 @@ const state = {
     secretary: true,
     extra: true,
   },
-  generatedSchools: [], // [{ schoolIdx, schoolName, folderName, files: [{ name, subfolder, relPath, templateId, bytes }] }]
+  outputFormat: "docx", // "docx" | "pdf" | "both"
+  generatedSchools: [], // [{ schoolIdx, schoolName, folderName, files: [{ name, ext, mime, subfolder, relPath, templateId, bytes }] }]
   allZipBlob: null,
   preview: {
     schoolIdx: 0,
@@ -330,11 +331,25 @@ function resolveOutputFileSpec(tmpl, row, mergeInfo, folderOverride = null) {
     }
   }
 
+  const pdfOutputName = /\.docx$/i.test(outputName)
+    ? outputName.replace(/\.docx$/i, ".pdf")
+    : `${outputName}.pdf`;
+
   const subfolder = tmpl.category === "secretary" ? "Secretary Emails" : "";
   const relPathInSchool = subfolder ? `${subfolder}/${outputName}` : outputName;
+  const pdfRelPathInSchool = subfolder ? `${subfolder}/${pdfOutputName}` : pdfOutputName;
   const fullRelPath = `${folderName}/${relPathInSchool}`;
+  const pdfFullRelPath = `${folderName}/${pdfRelPathInSchool}`;
 
-  return { outputName, subfolder, relPathInSchool, fullRelPath };
+  return {
+    outputName,
+    pdfOutputName,
+    subfolder,
+    relPathInSchool,
+    pdfRelPathInSchool,
+    fullRelPath,
+    pdfFullRelPath,
+  };
 }
 
 // ---------------- OpenXML (.docx) Merge Engine ----------------
@@ -1068,8 +1083,15 @@ function updateGenerateButtonState() {
 
   btn.disabled = selectedCount === 0 || enabledTemplatesCount === 0;
   if (selectedCount > 0 && enabledTemplatesCount > 0) {
-    const totalDocs = selectedCount * enabledTemplatesCount;
-    label.textContent = `Generate ${totalDocs} Document${totalDocs === 1 ? "" : "s"}`;
+    const baseCount = selectedCount * enabledTemplatesCount;
+    if (state.outputFormat === "both") {
+      const totalFiles = baseCount * 2;
+      label.textContent = `Generate ${totalFiles} Files (.docx + .pdf)`;
+    } else if (state.outputFormat === "pdf") {
+      label.textContent = `Generate ${baseCount} PDF${baseCount === 1 ? "" : "s"} (.pdf)`;
+    } else {
+      label.textContent = `Generate ${baseCount} Document${baseCount === 1 ? "" : "s"} (.docx)`;
+    }
   } else {
     label.textContent = "Generate Documents";
   }
@@ -1231,21 +1253,30 @@ function updateStudioPathBar() {
   const pathBar = document.getElementById("studioPathBar");
   const pathText = document.getElementById("previewOutputPathText");
   const dlBtn = document.getElementById("downloadSinglePreviewBtn");
+  const dlPdfBtn = document.getElementById("downloadSinglePreviewPdfBtn");
 
   const tmpl = state.templates.get(state.preview.templateId);
   if (!tmpl) {
     pathBar.classList.add("hidden");
     dlBtn.disabled = true;
+    dlPdfBtn.disabled = true;
     return;
   }
 
   pathBar.classList.remove("hidden");
   dlBtn.disabled = false;
+  dlPdfBtn.disabled = false;
 
   const row = state.schools[state.preview.schoolIdx] || null;
   const mergeInfo = row ? buildReplacements(row) : null;
   const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
-  pathText.textContent = spec.fullRelPath;
+  if (state.outputFormat === "pdf") {
+    pathText.textContent = spec.pdfFullRelPath;
+  } else if (state.outputFormat === "both") {
+    pathText.textContent = `${spec.fullRelPath}  +  .pdf`;
+  } else {
+    pathText.textContent = spec.fullRelPath;
+  }
 }
 
 function syncLiveStudioControls({ reloadEditor = true, triggerRender = true } = {}) {
@@ -1409,6 +1440,237 @@ function resetActiveSchoolOverrides() {
   renderLivePreviewNow();
 }
 
+const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const PDF_MIME = "application/pdf";
+
+// ---------------- Client-Side PDF Export Engine ----------------
+
+function computeSafePageSlices(sec, secRect, fullPagePx) {
+  const secHeightPx = Math.max(1, Math.ceil(sec.scrollHeight || secRect.height || fullPagePx));
+  if (secHeightPx <= fullPagePx + 12) {
+    return [{ startY: 0, endY: secHeightPx, topPadPt: 0 }];
+  }
+
+  // Collect vertical intervals of individual text lines and images so page breaks never cut through them
+  const atomicRanges = [];
+  sec.querySelectorAll("img, span").forEach((el) => {
+    for (const r of Array.from(el.getClientRects())) {
+      if (r.height > 1 && r.width > 1) {
+        atomicRanges.push({
+          top: r.top - secRect.top,
+          bottom: r.bottom - secRect.top,
+        });
+      }
+    }
+  });
+
+  const bottomMarginPx = Math.round(fullPagePx * (44 / 792));
+  const contTopMarginPt = 40;
+  const contTopMarginPx = Math.round(fullPagePx * (contTopMarginPt / 792));
+
+  const slices = [];
+  let curY = 0;
+  let pageIndex = 0;
+
+  while (curY < secHeightPx - 6) {
+    const topPadPt = pageIndex === 0 ? 0 : contTopMarginPt;
+    const maxSlicePx =
+      pageIndex === 0
+        ? fullPagePx - bottomMarginPx
+        : fullPagePx - contTopMarginPx - bottomMarginPx;
+
+    let targetEnd = curY + maxSlicePx;
+    if (targetEnd >= secHeightPx - 6) {
+      slices.push({ startY: curY, endY: secHeightPx, topPadPt });
+      break;
+    }
+
+    // Snap upward above any text line or image straddling targetEnd
+    let safeEnd = targetEnd;
+    for (const item of atomicRanges) {
+      const itemHeight = item.bottom - item.top;
+      if (
+        itemHeight < maxSlicePx * 0.82 &&
+        item.top > curY + 24 &&
+        item.top < safeEnd &&
+        item.bottom > safeEnd - 2
+      ) {
+        safeEnd = Math.floor(item.top - 3);
+      }
+    }
+
+    if (safeEnd <= curY + 24) {
+      safeEnd = targetEnd;
+    }
+
+    slices.push({ startY: curY, endY: safeEnd, topPadPt });
+    curY = safeEnd;
+    pageIndex++;
+  }
+
+  return slices;
+}
+
+async function generatePdfFromDocxBytes(docxBytes) {
+  if (typeof window.html2canvas === "undefined" || !window.jspdf || !window.jspdf.jsPDF) {
+    throw new Error("PDF libraries (html2canvas / jsPDF) are not loaded.");
+  }
+
+  const hostEl = document.createElement("div");
+  hostEl.style.cssText =
+    "position:fixed;left:-12000px;top:0;width:816px;background:#ffffff;color:#000000;z-index:-1;pointer-events:none;";
+  const styleHost = document.createElement("div");
+  const bodyHost = document.createElement("div");
+  hostEl.appendChild(styleHost);
+  hostEl.appendChild(bodyHost);
+  document.body.appendChild(hostEl);
+
+  try {
+    await window.docx.renderAsync(docxBytes, bodyHost, styleHost, {
+      className: "docx",
+      inWrapper: false,
+      ignoreWidth: false,
+      ignoreHeight: false,
+      ignoreFonts: false,
+      breakPages: true,
+      useBase64URL: true,
+      renderHeaders: true,
+      renderFooters: true,
+    });
+
+    const sections = Array.from(bodyHost.querySelectorAll("section.docx"));
+    const targetSections = sections.length > 0 ? sections : [bodyHost];
+
+    for (const sec of targetSections) {
+      sec.style.overflow = "visible";
+      sec.style.height = "auto";
+      sec.style.background = "#ffffff";
+    }
+
+    if (document.fonts && document.fonts.ready) {
+      try {
+        await document.fonts.ready;
+      } catch (_) {}
+    }
+
+    const imgs = Array.from(bodyHost.querySelectorAll("img"));
+    await Promise.all(
+      imgs.map(async (img) => {
+        if (!img.complete) {
+          await new Promise((resolve) => {
+            img.addEventListener("load", resolve, { once: true });
+            img.addEventListener("error", resolve, { once: true });
+          });
+        }
+        if (typeof img.decode === "function") {
+          try {
+            await img.decode();
+          } catch (_) {}
+        }
+      })
+    );
+
+    const { jsPDF } = window.jspdf;
+    const pdf = new jsPDF({
+      orientation: "portrait",
+      unit: "pt",
+      format: "letter",
+      compress: true,
+    });
+
+    let isFirstPdfPage = true;
+    const renderScale = 2;
+
+    for (const sec of targetSections) {
+      const secRect = sec.getBoundingClientRect();
+      const secWidthPx = Math.max(1, Math.round(secRect.width || 816));
+      const secHeightPx = Math.max(1, Math.ceil(sec.scrollHeight || secRect.height || 1056));
+      const ptPerPx = 612 / secWidthPx;
+      const fullPagePx = Math.round(792 / ptPerPx);
+
+      // Measure hyperlink bounding boxes in section-local CSS pixels
+      const linkRects = [];
+      sec.querySelectorAll("a[href]").forEach((a) => {
+        const url = (a.getAttribute("href") || "").trim();
+        if (!url || url.startsWith("#")) return;
+        for (const r of Array.from(a.getClientRects())) {
+          if (r.width > 0 && r.height > 0) {
+            linkRects.push({
+              url,
+              xPx: r.left - secRect.left,
+              yPx: r.top - secRect.top,
+              wPx: r.width,
+              hPx: r.height,
+            });
+          }
+        }
+      });
+
+      const slices = computeSafePageSlices(sec, secRect, fullPagePx);
+      const fullCanvas = await window.html2canvas(sec, {
+        scale: renderScale,
+        backgroundColor: "#ffffff",
+        useCORS: true,
+        logging: false,
+        width: secWidthPx,
+        height: secHeightPx,
+        windowWidth: secWidthPx,
+      });
+
+      for (const slice of slices) {
+        const sliceHeightPx = Math.max(1, slice.endY - slice.startY);
+        if (!isFirstPdfPage) {
+          pdf.addPage("letter", "portrait");
+        }
+        isFirstPdfPage = false;
+
+        const sliceCanvas = document.createElement("canvas");
+        sliceCanvas.width = Math.round(secWidthPx * renderScale);
+        sliceCanvas.height = Math.round(sliceHeightPx * renderScale);
+        const ctx = sliceCanvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+        ctx.drawImage(
+          fullCanvas,
+          0,
+          Math.round(slice.startY * renderScale),
+          sliceCanvas.width,
+          sliceCanvas.height,
+          0,
+          0,
+          sliceCanvas.width,
+          sliceCanvas.height
+        );
+
+        const imgDataUrl = sliceCanvas.toDataURL("image/jpeg", 0.92);
+        const sliceHeightPt = Math.min(792 - slice.topPadPt, sliceHeightPx * ptPerPx);
+        pdf.addImage(imgDataUrl, "JPEG", 0, slice.topPadPt, 612, sliceHeightPt, undefined, "FAST");
+
+        // Overlay clickable PDF hyperlink annotations for links on this page slice
+        for (const lk of linkRects) {
+          const midY = lk.yPx + lk.hPx / 2;
+          if (midY >= slice.startY && midY <= slice.endY) {
+            const xPt = lk.xPx * ptPerPx;
+            const yPt = slice.topPadPt + (lk.yPx - slice.startY) * ptPerPx;
+            const wPt = lk.wPx * ptPerPx;
+            const hPt = lk.hPx * ptPerPx;
+            pdf.link(xPt, yPt, wPt, hPt, { url: lk.url });
+          }
+        }
+      }
+    }
+
+    return new Uint8Array(pdf.output("arraybuffer"));
+  } finally {
+    collectBlobUrlsFromContainers(bodyHost, styleHost).forEach((u) => {
+      try {
+        URL.revokeObjectURL(u);
+      } catch (_) {}
+    });
+    hostEl.remove();
+  }
+}
+
 async function downloadCurrentPreviewDocx() {
   const tmpl = state.templates.get(state.preview.templateId);
   if (!tmpl) return;
@@ -1421,10 +1683,38 @@ async function downloadCurrentPreviewDocx() {
     ? await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: false })
     : new Uint8Array(tmpl.buf);
 
-  const blob = new Blob([bytes], {
-    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  });
+  const blob = new Blob([bytes], { type: DOCX_MIME });
   triggerBlobDownload(blob, spec.outputName);
+}
+
+async function downloadCurrentPreviewPdf() {
+  const tmpl = state.templates.get(state.preview.templateId);
+  if (!tmpl) return;
+
+  const pdfBtn = document.getElementById("downloadSinglePreviewPdfBtn");
+  const pdfLabel = document.getElementById("downloadSinglePreviewPdfLabel");
+  pdfBtn.disabled = true;
+  pdfLabel.textContent = "Building PDF...";
+
+  try {
+    const row = state.schools[state.preview.schoolIdx] || null;
+    const mergeInfo = row ? buildReplacements(row) : null;
+    const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
+
+    const docxBytes = mergeInfo
+      ? await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: true })
+      : new Uint8Array(tmpl.buf);
+
+    const pdfBytes = await generatePdfFromDocxBytes(docxBytes);
+    const blob = new Blob([pdfBytes], { type: PDF_MIME });
+    triggerBlobDownload(blob, spec.pdfOutputName);
+  } catch (err) {
+    console.error("PDF export failed:", err);
+    setSyncStatus("error", `PDF export error: ${err.message || err}`);
+  } finally {
+    pdfBtn.disabled = !state.templates.has(state.preview.templateId);
+    pdfLabel.textContent = "Download .pdf";
+  }
 }
 
 function openStudioForSchoolAndTemplate(schoolIdx, templateId = null) {
@@ -1471,12 +1761,22 @@ async function runGeneration() {
   progressWrap.classList.remove("hidden");
   progressFill.style.width = "0%";
 
-  const totalTasks = selectedEntries.length * templates.length;
+  const includeDocx = state.outputFormat === "docx" || state.outputFormat === "both";
+  const includePdf = state.outputFormat === "pdf" || state.outputFormat === "both";
+  const stepsPerTemplate = (includeDocx ? 1 : 0) + (includePdf ? 1 : 0);
+  const totalTasks = selectedEntries.length * templates.length * stepsPerTemplate;
   let completed = 0;
 
   const masterZip = new JSZip();
   const generatedSchools = [];
   const usedFoldersLower = new Set();
+
+  function advanceProgress() {
+    completed++;
+    const pct = Math.round((completed / totalTasks) * 100);
+    progressFill.style.width = `${pct}%`;
+    progressCount.textContent = `${pct}%`;
+  }
 
   try {
     for (const { row, schoolIdx } of selectedEntries) {
@@ -1487,27 +1787,43 @@ async function runGeneration() {
 
       for (const tmpl of templates) {
         progressText.textContent = `Merging ${mergeInfo.schoolName} — ${tmpl.name}...`;
-        const docxBytes = await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: false });
+        const docxBytes = await generateMergedDocx(tmpl.buf, mergeInfo, {
+          previewFast: !includeDocx,
+        });
         const spec = resolveOutputFileSpec(tmpl, row, mergeInfo, uniqueFolderName);
+        const targetZipFolder = spec.subfolder
+          ? schoolFolderZip.folder(spec.subfolder)
+          : schoolFolderZip;
 
-        if (spec.subfolder) {
-          schoolFolderZip.folder(spec.subfolder).file(spec.outputName, docxBytes);
-        } else {
-          schoolFolderZip.file(spec.outputName, docxBytes);
+        if (includeDocx) {
+          targetZipFolder.file(spec.outputName, docxBytes);
+          schoolFiles.push({
+            name: spec.outputName,
+            ext: "docx",
+            mime: DOCX_MIME,
+            subfolder: spec.subfolder,
+            relPath: spec.relPathInSchool,
+            templateId: tmpl.id,
+            bytes: docxBytes,
+          });
+          advanceProgress();
         }
 
-        schoolFiles.push({
-          name: spec.outputName,
-          subfolder: spec.subfolder,
-          relPath: spec.relPathInSchool,
-          templateId: tmpl.id,
-          bytes: docxBytes,
-        });
-
-        completed++;
-        const pct = Math.round((completed / totalTasks) * 100);
-        progressFill.style.width = `${pct}%`;
-        progressCount.textContent = `${pct}%`;
+        if (includePdf) {
+          progressText.textContent = `Rendering PDF ${mergeInfo.schoolName} — ${spec.pdfOutputName}...`;
+          const pdfBytes = await generatePdfFromDocxBytes(docxBytes);
+          targetZipFolder.file(spec.pdfOutputName, pdfBytes);
+          schoolFiles.push({
+            name: spec.pdfOutputName,
+            ext: "pdf",
+            mime: PDF_MIME,
+            subfolder: spec.subfolder,
+            relPath: spec.pdfRelPathInSchool,
+            templateId: tmpl.id,
+            bytes: pdfBytes,
+          });
+          advanceProgress();
+        }
       }
 
       generatedSchools.push({
@@ -1531,7 +1847,7 @@ async function runGeneration() {
     renderOutputSection();
     outputSection.classList.remove("hidden");
     outputSection.scrollIntoView({ behavior: "smooth", block: "start" });
-    progressText.textContent = `Completed ${completed} documents across ${generatedSchools.length} school folder${generatedSchools.length === 1 ? "" : "s"}.`;
+    progressText.textContent = `Completed ${completed} file${completed === 1 ? "" : "s"} across ${generatedSchools.length} school folder${generatedSchools.length === 1 ? "" : "s"}.`;
   } catch (err) {
     console.error(err);
     progressText.textContent = `Error during generation: ${err.message || err}`;
@@ -1547,7 +1863,10 @@ function renderFileGroupListHtml(filesWithIndices, sIdx) {
         .map(
           ({ f, fIdx }) => `
           <li class="file-row">
-            <span class="file-row-name" title="${escapeHtml(f.relPath)}">${escapeHtml(f.name)}</span>
+            <div class="file-row-info">
+              <span class="ext-badge ext-${escapeHtml(f.ext || "docx")}">${escapeHtml((f.ext || "docx").toUpperCase())}</span>
+              <span class="file-row-name" title="${escapeHtml(f.relPath)}">${escapeHtml(f.name)}</span>
+            </div>
             <div class="file-row-actions">
               <button type="button" class="btn btn-ghost btn-sm preview-generated-docx" data-sidx="${sIdx}" data-fidx="${fIdx}">
                 Preview
@@ -1570,7 +1889,17 @@ function renderOutputSection() {
   const saveFolderBtn = document.getElementById("saveToFolderBtn");
 
   const totalFiles = state.generatedSchools.reduce((sum, s) => sum + s.files.length, 0);
-  summaryEl.textContent = `Generated ${totalFiles} Word document${totalFiles === 1 ? "" : "s"} organized into ${state.generatedSchools.length} school folder${state.generatedSchools.length === 1 ? "" : "s"}.`;
+  const docxCount = state.generatedSchools.reduce(
+    (sum, s) => sum + s.files.filter((f) => f.ext !== "pdf").length,
+    0
+  );
+  const pdfCount = totalFiles - docxCount;
+
+  const breakdownParts = [];
+  if (docxCount > 0) breakdownParts.push(`${docxCount} Word (.docx)`);
+  if (pdfCount > 0) breakdownParts.push(`${pdfCount} PDF (.pdf)`);
+
+  summaryEl.textContent = `Generated ${totalFiles} file${totalFiles === 1 ? "" : "s"} (${breakdownParts.join(" + ")}) organized into ${state.generatedSchools.length} school folder${state.generatedSchools.length === 1 ? "" : "s"}.`;
 
   if (typeof window.showDirectoryPicker === "function") {
     saveFolderBtn.classList.remove("hidden");
@@ -1903,6 +2232,22 @@ function initApp() {
   });
 
   document.getElementById("downloadSinglePreviewBtn").addEventListener("click", downloadCurrentPreviewDocx);
+  document.getElementById("downloadSinglePreviewPdfBtn").addEventListener("click", downloadCurrentPreviewPdf);
+
+  // Output format segmented selector (.docx / .pdf / Both)
+  document.getElementById("outputFormatGroup").addEventListener("click", (e) => {
+    const pill = e.target.closest(".format-pill[data-format]");
+    if (!pill) return;
+    const fmt = pill.getAttribute("data-format");
+    if (fmt === "docx" || fmt === "pdf" || fmt === "both") {
+      state.outputFormat = fmt;
+      document.querySelectorAll("#outputFormatGroup .format-pill").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-format") === fmt);
+      });
+      updateGenerateButtonState();
+      updateStudioPathBar();
+    }
+  });
 
   document.getElementById("editorFieldsContainer").addEventListener("input", (e) => {
     const target = e.target;
@@ -1945,7 +2290,7 @@ function initApp() {
       const fileObj = state.generatedSchools[sIdx]?.files[fIdx];
       if (fileObj) {
         const blob = new Blob([fileObj.bytes], {
-          type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          type: fileObj.mime || DOCX_MIME,
         });
         triggerBlobDownload(blob, fileObj.name);
       }

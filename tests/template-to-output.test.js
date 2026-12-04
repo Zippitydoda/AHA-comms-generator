@@ -445,3 +445,45 @@ test("3. Live inline field override updates merged output vs saved baseline and 
   assert.equal(schoolRow["School Name"], origSchoolName);
   assert.equal(schoolRow["Comms Name"], origCommsName);
 });
+
+test("4. PDF export naming, smart page-break slicing, and clickable PDF link generation", () => {
+  const { app } = loadAppContext();
+  const { schools, templates } = loadCurrentInputs(app);
+  const row = schools[0];
+  const mergeInfo = app.buildReplacements(row);
+
+  // Verify PDF output filenames & subfolder paths mirror .docx 1:1 across all 14 templates
+  for (const tmpl of templates) {
+    const spec = app.resolveOutputFileSpec(tmpl, row, mergeInfo);
+    assert.ok(spec.pdfOutputName.endsWith(".pdf"));
+    assert.equal(spec.pdfOutputName, spec.outputName.replace(/\.docx$/i, ".pdf"));
+    if (tmpl.category === "secretary") {
+      assert.ok(spec.pdfFullRelPath.includes("/Secretary Emails/"));
+    }
+  }
+
+  // Verify smart page-break slicer snaps above straddling text lines/images instead of cutting them
+  const mockSec = {
+    scrollHeight: 2100,
+    querySelectorAll: () => [
+      {
+        // Straddles default Page 1 cut (~997px) from 985px..1015px
+        getClientRects: () => [{ top: 985, bottom: 1015, width: 400, height: 30 }],
+      },
+    ],
+  };
+  const slices = app.computeSafePageSlices(mockSec, { top: 0, height: 2100 }, 1056);
+  assert.ok(slices.length >= 2, "Expected multi-page slices for 2100px tall document");
+  assert.ok(slices[0].endY <= 985, `Expected slice 0 to snap above straddling line, got ${slices[0].endY}`);
+
+  // Verify bundled jsPDF produces valid PDF bytes with clickable hyperlink annotations
+  const { jsPDF } = require(path.join(ROOT_DIR, "vendor/jspdf.umd.min.js"));
+  const pdf = new jsPDF({ orientation: "portrait", unit: "pt", format: "letter", compress: false });
+  pdf.text("American Heart Elementary", 72, 72);
+  pdf.link(72, 60, 180, 20, { url: mergeInfo.friendlyUrl });
+  const pdfBytes = Buffer.from(pdf.output("arraybuffer"));
+  const pdfAscii = pdfBytes.toString("latin1");
+
+  assert.ok(pdfAscii.startsWith("%PDF-"), "Expected valid %PDF header");
+  assert.ok(pdfAscii.includes(mergeInfo.friendlyUrl), "Expected clickable Friendly URL annotation in PDF");
+});
