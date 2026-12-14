@@ -789,3 +789,98 @@ test("6. Multi-sheet tracker workbook: selects Comms tab, skips Row 1 banner, ma
     ]
   );
 });
+
+test("7. Security & correctness regressions: URL XSS rejection, OpenXML run preservation, bounded Excel scan, cascading page slices, filenames, aliases, and stale output reset", async () => {
+  const { app, XLSX } = loadAppContext();
+
+  // 1. URL scheme validation (XSS protection)
+  assert.equal(app.normalizeHttpUrl("javascript:alert(1)"), "");
+  assert.equal(app.normalizeHttpUrl("JAVASCRIPT:alert(1)"), "");
+  assert.equal(app.normalizeHttpUrl("data:text/html,<script>alert(1)</script>"), "");
+  assert.equal(app.normalizeHttpUrl("vbscript:msgbox(1)"), "");
+  assert.equal(app.normalizeHttpUrl("file:///C:/Windows/win.ini"), "");
+  assert.equal(app.normalizeHttpUrl("https://www2.heart.org/goto/test"), "https://www2.heart.org/goto/test");
+  assert.equal(app.normalizeHttpUrl("http://www2.heart.org/goto/test"), "http://www2.heart.org/goto/test");
+  assert.equal(app.normalizeHttpUrl("www2.heart.org/goto/test"), "https://www2.heart.org/goto/test");
+  assert.equal(app.isSafePreviewHref("javascript:alert(1)"), false);
+  assert.equal(app.isSafePreviewHref("https://heart.org"), true);
+  assert.equal(app.isSafePreviewHref("mailto:test@heart.org"), true);
+
+  // 2. setRunText preserves <w:drawing>, <w:br w:type="page"/>, <w:fldChar> and emits <w:tab/>
+  const runXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r>
+        <w:rPr><w:b/></w:rPr>
+        <w:drawing/>
+        <w:br w:type="page"/>
+        <w:t>Hello</w:t>
+        <w:tab/>
+        <w:t>{{SchoolName}}</w:t>
+      </w:r>
+    </w:p>
+  </w:body>
+</w:document>`;
+  const mergedRunXml = app.replaceTextInXmlString(runXml, { "{{SchoolName}}": "Oak\tElementary" });
+  assert.ok(mergedRunXml.includes("<w:drawing"), "Expected <w:drawing> to be preserved");
+  assert.ok(mergedRunXml.includes('type="page"'), "Expected page break <w:br w:type='page'/> to be preserved");
+  assert.ok(mergedRunXml.includes("<w:tab"), "Expected <w:tab/> to be emitted for tab characters");
+  assert.ok(mergedRunXml.includes("Oak") && mergedRunXml.includes("Elementary"));
+
+  // 3. Bounded Excel scanning ignores inflated !ref (e.g. A1:Z1048576)
+  const inflatedSheet = XLSX.utils.aoa_to_sheet([
+    ["School Name", "Volunteer Name"],
+    ["Oak Elementary", "Sam"],
+  ]);
+  inflatedSheet["!ref"] = "A1:Z1048576";
+  const bounds = app.getPopulatedSheetBounds(inflatedSheet);
+  assert.deepEqual(JSON.parse(JSON.stringify(bounds)), { s: { r: 0, c: 0 }, e: { r: 1, c: 1 } });
+
+  // 4. Cascading unsorted atomicRanges in computeSafePageSlices
+  const cascadingSec = {
+    scrollHeight: 2100,
+    querySelectorAll: () => [
+      {
+        // Earlier in DOM: 965..986 — only straddles AFTER second item pulls safeEnd down to 982
+        getClientRects: () => [{ top: 965, bottom: 986, width: 400, height: 21 }],
+      },
+      {
+        // Later in DOM: 985..1015 — straddles initial targetEnd (~997)
+        getClientRects: () => [{ top: 985, bottom: 1015, width: 400, height: 30 }],
+      },
+    ],
+  };
+  const slices = app.computeSafePageSlices(cascadingSec, { top: 0, height: 2100 }, 1056);
+  assert.ok(slices[0].endY <= 965, `Expected cascading snap above 965, got ${slices[0].endY}`);
+
+  // 5. sanitizeFilename strips trailing dots & control chars; resolveOutputFileSpec handles $& safely
+  assert.equal(app.sanitizeFilename("St. Jude Elem...  "), "St. Jude Elem");
+  assert.equal(app.sanitizeFilename("Oak\x00\x1fSchool"), "OakSchool");
+  const dollarInfo = app.buildReplacements({ "School Name": "Cash $& Elementary" });
+  const dollarSpec = app.resolveOutputFileSpec(
+    { name: "SCHOOL - Email 1 - Mth00.docx", category: "school", dateCol: null },
+    { "School Name": "Cash $& Elementary" },
+    dollarInfo
+  );
+  assert.equal(dollarSpec.outputName, "Cash $& Elementary - Email 1 - Mth00.docx");
+
+  // 6. MERGE_KEY_ALIASES must not shadow an exact Excel column
+  const bothColsRow = {
+    "School Name": "Maple Elementary",
+    "Gift Cards": "Exact Gift Cards Value",
+    "Target Gift Cards": "Target Gift Cards Value",
+  };
+  const bothInfo = app.buildReplacements(bothColsRow);
+  assert.equal(bothInfo.normalizedMap["giftcards"].value, "Exact Gift Cards Value");
+  assert.equal(bothInfo.normalizedMap["targetgiftcards"].value, "Target Gift Cards Value");
+
+  // 7. Loading a new Excel workbook clears stale generatedSchools & allZipBlob
+  app.state.generatedSchools = [{ schoolIdx: 0, schoolName: "Old School", files: [] }];
+  app.state.allZipBlob = new Blob(["old"]);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([["School Name"], ["New School"]]), "Comms");
+  app.parseExcelBuffer(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }), "New.xlsx");
+  assert.equal(app.state.generatedSchools.length, 0);
+  assert.equal(app.state.allZipBlob, null);
+});

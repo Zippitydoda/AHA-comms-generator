@@ -212,8 +212,14 @@ function normalizeHttpUrl(val) {
   if (val === 0) return "";
   const s = cleanStr(val);
   if (!s || s === "0") return "";
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
+  if (/^https?:\/\//i.test(s)) return s;
+  // Reject non-HTTP(S) URI schemes (javascript:, data:, vbscript:, file:, etc.)
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return "";
   return `https://${s.replace(/^\/+/, "")}`;
+}
+
+function isSafePreviewHref(href) {
+  return /^(https?:\/\/|mailto:|#)/i.test(String(href || "").trim());
 }
 
 function formatIncentives(val) {
@@ -315,7 +321,10 @@ function formatDateFilename(val) {
 }
 
 function sanitizeFilename(name) {
-  return String(name || "").replace(/[<>:"/\\|?*]/g, "").trim();
+  return String(name || "")
+    .replace(/[\x00-\x1f<>:"/\\|?*]/g, "")
+    .replace(/[. ]+$/, "")
+    .trim();
 }
 
 function normalizeMergeKey(name) {
@@ -415,9 +424,9 @@ function buildReplacements(row) {
     }
   }
 
-  // Register legacy aliases (e.g. {{SaveTheDateDate}} -> Save the Date Teacher Date)
+  // Register legacy aliases only when not shadowing an exact Excel column
   for (const [aliasNorm, targetCol] of Object.entries(MERGE_KEY_ALIASES)) {
-    if (targetCol in (row || {})) {
+    if (targetCol in (row || {}) && !(aliasNorm in normalizedMap)) {
       normalizedMap[aliasNorm] = {
         col: targetCol,
         value: formatMergeColumnValue(targetCol, row[targetCol]),
@@ -515,8 +524,8 @@ function resolveOutputFileSpec(tmpl, row, mergeInfo, folderOverride = null) {
   const folderName = folderOverride || safeSchool;
 
   let outputName = tmpl.name
-    .replace(/SCHOOL/g, safeSchool)
-    .replace(/TEMPLATE/g, safeSchool);
+    .replace(/SCHOOL/g, () => safeSchool)
+    .replace(/TEMPLATE/g, () => safeSchool);
 
   if (tmpl.dateCol && row) {
     const fileDate = formatDateFilename(row[tmpl.dateCol]);
@@ -568,11 +577,20 @@ function getRunText(runEl) {
 }
 
 function setRunText(xmlDoc, runEl, newText) {
-  // Preserve <w:rPr> formatting; remove text/break/tab children
+  // Preserve <w:rPr> and non-text children (<w:drawing>, <w:fldChar>, page breaks, etc.);
+  // only remove text, tab, and textWrapping break children.
   const toRemove = [];
   for (let child = runEl.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType === 1 && child.localName === "rPr") continue;
-    toRemove.push(child);
+    if (child.nodeType !== 1) continue;
+    const local = child.localName;
+    if (local === "t" || local === "cr" || local === "tab") {
+      toRemove.push(child);
+    } else if (local === "br") {
+      const typeAttr = child.getAttributeNS(W_NS, "type") || child.getAttribute("w:type");
+      if (!typeAttr || typeAttr === "textWrapping") {
+        toRemove.push(child);
+      }
+    }
   }
   for (const node of toRemove) {
     runEl.removeChild(node);
@@ -580,20 +598,25 @@ function setRunText(xmlDoc, runEl, newText) {
 
   if (!newText) return;
 
-  const segments = newText.split("\n");
-  for (let idx = 0; idx < segments.length; idx++) {
-    if (idx > 0) {
-      const brEl = xmlDoc.createElementNS(W_NS, "w:br");
-      runEl.appendChild(brEl);
+  const lines = newText.split("\n");
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    if (lineIdx > 0) {
+      runEl.appendChild(xmlDoc.createElementNS(W_NS, "w:br"));
     }
-    const seg = segments[idx];
-    if (seg.length > 0) {
-      const tEl = xmlDoc.createElementNS(W_NS, "w:t");
-      if (/^\s|\s$/.test(seg) || seg.includes("  ")) {
-        tEl.setAttributeNS(XML_NS, "xml:space", "preserve");
+    const tabParts = lines[lineIdx].split("\t");
+    for (let tabIdx = 0; tabIdx < tabParts.length; tabIdx++) {
+      if (tabIdx > 0) {
+        runEl.appendChild(xmlDoc.createElementNS(W_NS, "w:tab"));
       }
-      tEl.textContent = seg;
-      runEl.appendChild(tEl);
+      const seg = tabParts[tabIdx];
+      if (seg.length > 0) {
+        const tEl = xmlDoc.createElementNS(W_NS, "w:t");
+        if (/^\s|\s$/.test(seg) || seg.includes("  ")) {
+          tEl.setAttributeNS(XML_NS, "xml:space", "preserve");
+        }
+        tEl.textContent = seg;
+        runEl.appendChild(tEl);
+      }
     }
   }
 }
@@ -804,7 +827,7 @@ function analyzeTemplateMergeFields(placeholders, row = null, excelColumns = sta
 
   for (const [aliasNorm, targetCol] of Object.entries(MERGE_KEY_ALIASES)) {
     const targetNorm = normalizeMergeKey(targetCol);
-    if (targetNorm in colByNorm) {
+    if (targetNorm in colByNorm && !(aliasNorm in colByNorm)) {
       colByNorm[aliasNorm] = colByNorm[targetNorm];
     }
   }
@@ -920,11 +943,30 @@ function resolveCanonicalHeader(rawHeader) {
   return COMMS_HEADER_TO_CANONICAL[norm] || cleaned;
 }
 
-function findHeaderRowIndex(sheet) {
-  if (!sheet || !sheet["!ref"] || !XLSX.utils || !XLSX.utils.decode_range) {
-    return 0;
+function getPopulatedSheetBounds(sheet) {
+  if (!sheet || !XLSX.utils || !XLSX.utils.decode_cell) return null;
+  let minR = Infinity;
+  let maxR = -1;
+  let minC = Infinity;
+  let maxC = -1;
+  for (const key of Object.keys(sheet)) {
+    if (key.startsWith("!")) continue;
+    const cell = sheet[key];
+    if (!cell || cell.v === undefined || cell.v === null || cell.v === "") continue;
+    const coord = XLSX.utils.decode_cell(key);
+    if (!coord || Number.isNaN(coord.r) || Number.isNaN(coord.c)) continue;
+    if (coord.r < minR) minR = coord.r;
+    if (coord.r > maxR) maxR = coord.r;
+    if (coord.c < minC) minC = coord.c;
+    if (coord.c > maxC) maxC = coord.c;
   }
-  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  if (maxR < 0 || maxC < 0) return null;
+  return { s: { r: minR, c: minC }, e: { r: maxR, c: maxC } };
+}
+
+function findHeaderRowIndex(sheet, bounds = null) {
+  const range = bounds || getPopulatedSheetBounds(sheet);
+  if (!range) return 0;
   const maxRow = Math.min(range.e.r, range.s.r + 5);
   for (let r = range.s.r; r <= maxRow; r++) {
     for (let c = range.s.c; c <= range.e.c; c++) {
@@ -959,8 +1001,8 @@ function selectWorksheetForMerge(workbook) {
   for (let i = 0; i < names.length; i++) {
     if (isSheetHidden(workbook, i)) continue;
     const sheet = workbook.Sheets[names[i]];
-    if (!sheet || !sheet["!ref"]) continue;
-    const range = XLSX.utils.decode_range(sheet["!ref"]);
+    const range = getPopulatedSheetBounds(sheet);
+    if (!range) continue;
     const maxRow = Math.min(range.e.r, range.s.r + 5);
     for (let r = range.s.r; r <= maxRow; r++) {
       for (let c = range.s.c; c <= range.e.c; c++) {
@@ -979,18 +1021,16 @@ function selectWorksheetForMerge(workbook) {
   return firstVisible || names[0];
 }
 
-function detectExcelDateColumns(sheet, headers, headerRowIdx = 0) {
+function detectExcelDateColumns(sheet, headers, headerRowIdx = 0, bounds = null) {
   const dateCols = new Set();
   for (const h of headers) {
     if (CORE_DATE_COLUMNS.has(h) || /\bdate\b/i.test(h)) {
       dateCols.add(h);
     }
   }
-  if (!sheet || !sheet["!ref"] || !XLSX.utils || !XLSX.utils.decode_range) {
-    return dateCols;
-  }
+  const range = bounds || getPopulatedSheetBounds(sheet);
+  if (!range) return dateCols;
 
-  const range = XLSX.utils.decode_range(sheet["!ref"]);
   const colIndexToHeader = new Map();
   for (let c = range.s.c; c <= range.e.c; c++) {
     const addr = XLSX.utils.encode_cell({ r: headerRowIdx, c });
@@ -1024,9 +1064,9 @@ function detectExcelDateColumns(sheet, headers, headerRowIdx = 0) {
   return dateCols;
 }
 
-function readRowsFromSheet(sheet, headerRowIdx, dateCols) {
-  if (!sheet || !sheet["!ref"]) return { headers: [], rows: [] };
-  const range = XLSX.utils.decode_range(sheet["!ref"]);
+function readRowsFromSheet(sheet, headerRowIdx, dateCols, bounds = null) {
+  const range = bounds || getPopulatedSheetBounds(sheet);
+  if (!range) return { headers: [], rows: [] };
 
   // Map column index -> canonical header (keep first occurrence if duplicate, prefer explicit Kickoff Date over Date: Kickoff Day)
   const colDefs = [];
@@ -1098,17 +1138,36 @@ function readRowsFromSheet(sheet, headerRowIdx, dateCols) {
   return { headers: orderedHeaders, rows };
 }
 
+function clearGeneratedOutputs() {
+  state.generatedSchools = [];
+  state.allZipBlob = null;
+  const outputSec = document.getElementById("outputSection");
+  const folderBanner = document.getElementById("folderSaveBanner");
+  const outputList = document.getElementById("outputSchoolsList");
+  if (outputSec) outputSec.classList.add("hidden");
+  if (folderBanner) folderBanner.classList.add("hidden");
+  if (outputList) outputList.innerHTML = "";
+}
+
+function showUploadError(message) {
+  const statusEl = document.getElementById("excelStatus");
+  if (!statusEl) return;
+  statusEl.classList.remove("hidden", "status-ok", "status-warn");
+  statusEl.classList.add("status-err");
+  statusEl.textContent = message;
+}
+
 function parseExcelBuffer(buffer, fileName) {
   const workbook = XLSX.read(buffer, { type: "array", raw: true, cellDates: false, cellNF: true });
   const selectedSheetName = selectWorksheetForMerge(workbook);
   const sheet = workbook.Sheets[selectedSheetName];
-  const headerRowIdx = findHeaderRowIndex(sheet);
+  const bounds = getPopulatedSheetBounds(sheet);
+  const headerRowIdx = findHeaderRowIndex(sheet, bounds);
 
   // First pass to collect canonical headers and detect date columns
   const initialHeaders = [];
-  if (sheet && sheet["!ref"]) {
-    const range = XLSX.utils.decode_range(sheet["!ref"]);
-    for (let c = range.s.c; c <= range.e.c; c++) {
+  if (sheet && bounds) {
+    for (let c = bounds.s.c; c <= bounds.e.c; c++) {
       const cell = sheet[XLSX.utils.encode_cell({ r: headerRowIdx, c })];
       if (cell && cell.v !== undefined && cell.v !== null) {
         const canonical = resolveCanonicalHeader(cell.v);
@@ -1119,13 +1178,15 @@ function parseExcelBuffer(buffer, fileName) {
     }
   }
 
-  const detectedDateCols = detectExcelDateColumns(sheet, initialHeaders, headerRowIdx);
+  const detectedDateCols = detectExcelDateColumns(sheet, initialHeaders, headerRowIdx, bounds);
   const { headers: orderedHeaders, rows: normalizedRows } = readRowsFromSheet(
     sheet,
     headerRowIdx,
-    detectedDateCols
+    detectedDateCols,
+    bounds
   );
 
+  clearGeneratedOutputs();
   state.excelColumns = orderedHeaders;
   state.excelDateColumns = detectedDateCols;
 
@@ -1713,6 +1774,25 @@ function syncTemplateDropdownOptions() {
   nextBtn.disabled = allTemplates.length <= 1;
 }
 
+function populateEditorInputsList(inputs, row) {
+  if (!row) {
+    inputs.forEach((inp) => {
+      inp.value = "";
+      inp.disabled = true;
+      inp.closest(".editor-field")?.classList.remove("is-modified");
+    });
+    return;
+  }
+
+  inputs.forEach((inp) => {
+    inp.disabled = false;
+    const col = inp.getAttribute("data-col");
+    const isDate = inp.getAttribute("data-kind") === "date";
+    inp.value = isDate ? toIsoDateInputValue(row[col]) : cleanStr(row[col]);
+    inp.closest(".editor-field")?.classList.toggle("is-modified", row._modifiedCols.has(col));
+  });
+}
+
 function populateEditorInputsForActiveSchool() {
   const hasSchools = state.schools.length > 0;
   const noticeEl = document.getElementById("editorNoSchoolNotice");
@@ -1725,25 +1805,14 @@ function populateEditorInputsForActiveSchool() {
 
   const inputs = fieldsContainer.querySelectorAll("[data-col]");
   if (!hasSchools) {
-    inputs.forEach((inp) => {
-      inp.value = "";
-      inp.disabled = true;
-      inp.closest(".editor-field")?.classList.remove("is-modified");
-    });
+    populateEditorInputsList(inputs, null);
     modBadge.classList.add("hidden");
     resetBtn.classList.add("hidden");
     return;
   }
 
   const row = state.schools[state.preview.schoolIdx];
-  inputs.forEach((inp) => {
-    inp.disabled = false;
-    const col = inp.getAttribute("data-col");
-    const isDate = inp.getAttribute("data-kind") === "date";
-    inp.value = isDate ? toIsoDateInputValue(row[col]) : cleanStr(row[col]);
-    inp.closest(".editor-field")?.classList.toggle("is-modified", row._modifiedCols.has(col));
-  });
-
+  populateEditorInputsList(inputs, row);
   updateEditorModifiedSummary(row);
 }
 
@@ -1827,7 +1896,8 @@ function renderExtraEditorFieldsForActiveTemplate(analysis) {
 
   listEl.innerHTML = htmlParts.join("");
   groupEl.classList.remove("hidden");
-  populateEditorInputsForActiveSchool();
+  const row = state.schools[state.preview.schoolIdx] || null;
+  populateEditorInputsList(listEl.querySelectorAll("[data-col]"), row);
 }
 
 async function updateStudioMergeFieldsBar() {
@@ -1983,12 +2053,16 @@ async function renderLivePreviewNow() {
 
     // Enhance hyperlinks inside rendered preview so they open safely in a new tab
     stagingBody.querySelectorAll("a[href]").forEach((a) => {
+      const href = (a.getAttribute("href") || "").trim();
+      if (!isSafePreviewHref(href)) {
+        a.removeAttribute("href");
+        a.removeAttribute("target");
+        a.removeAttribute("title");
+        return;
+      }
       a.setAttribute("target", "_blank");
       a.setAttribute("rel", "noopener noreferrer");
-      const href = a.getAttribute("href") || "";
-      if (href) {
-        a.setAttribute("title", `Opens: ${href}`);
-      }
+      a.setAttribute("title", `Opens: ${href}`);
     });
 
     revokeActivePreviewBlobs();
@@ -2105,17 +2179,25 @@ function computeSafePageSlices(sec, secRect, fullPagePx) {
       break;
     }
 
-    // Snap upward above any text line or image straddling targetEnd
+    // Snap upward above any text line or image straddling safeEnd (iterate until stable)
     let safeEnd = targetEnd;
-    for (const item of atomicRanges) {
-      const itemHeight = item.bottom - item.top;
-      if (
-        itemHeight < maxSlicePx * 0.82 &&
-        item.top > curY + 24 &&
-        item.top < safeEnd &&
-        item.bottom > safeEnd - 2
-      ) {
-        safeEnd = Math.floor(item.top - 3);
+    let adjusted = true;
+    while (adjusted) {
+      adjusted = false;
+      for (const item of atomicRanges) {
+        const itemHeight = item.bottom - item.top;
+        if (
+          itemHeight < maxSlicePx * 0.82 &&
+          item.top > curY + 24 &&
+          item.top < safeEnd &&
+          item.bottom > safeEnd - 2
+        ) {
+          const nextEnd = Math.floor(item.top - 3);
+          if (nextEnd < safeEnd) {
+            safeEnd = nextEnd;
+            adjusted = true;
+          }
+        }
       }
     }
 
@@ -2212,7 +2294,7 @@ async function generatePdfFromDocxBytes(docxBytes) {
       const linkRects = [];
       sec.querySelectorAll("a[href]").forEach((a) => {
         const url = (a.getAttribute("href") || "").trim();
-        if (!url || url.startsWith("#")) return;
+        if (!url || url.startsWith("#") || !/^(https?:\/\/|mailto:)/i.test(url)) return;
         for (const r of Array.from(a.getClientRects())) {
           if (r.width > 0 && r.height > 0) {
             linkRects.push({
@@ -2652,8 +2734,13 @@ function wireDropzone(el, onDropEntries) {
   });
 
   el.addEventListener("drop", async (e) => {
-    const entries = await readDroppedItems(e.dataTransfer);
-    await onDropEntries(entries);
+    try {
+      const entries = await readDroppedItems(e.dataTransfer);
+      await onDropEntries(entries);
+    } catch (err) {
+      console.error("Drop ingestion failed:", err);
+      showUploadError(`Could not load dropped files: ${err.message || err}`);
+    }
   });
 }
 
@@ -2684,57 +2771,93 @@ function initApp() {
 
   // Quick Load inputs
   document.getElementById("projectFolderInput").addEventListener("change", async (e) => {
-    const files = Array.from(e.target.files || []).map((f) => ({
-      file: f,
-      path: f.webkitRelativePath || f.name,
-    }));
-    await ingestFilesList(files);
-    e.target.value = "";
+    try {
+      const files = Array.from(e.target.files || []).map((f) => ({
+        file: f,
+        path: f.webkitRelativePath || f.name,
+      }));
+      await ingestFilesList(files);
+    } catch (err) {
+      console.error("Project folder load failed:", err);
+      showUploadError(`Could not load project folder: ${err.message || err}`);
+    } finally {
+      e.target.value = "";
+    }
   });
 
   document.getElementById("zipBundleInput").addEventListener("change", async (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (f) {
-      await ingestZipArchive(f);
-      renderTemplateChecklists();
-      syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
-      updateGenerateButtonState();
+    try {
+      const f = e.target.files && e.target.files[0];
+      if (f) {
+        await ingestZipArchive(f);
+        renderTemplateChecklists();
+        syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
+        updateGenerateButtonState();
+      }
+    } catch (err) {
+      console.error("ZIP bundle load failed:", err);
+      showUploadError(`Could not read .zip archive: ${err.message || err}`);
+    } finally {
+      e.target.value = "";
     }
-    e.target.value = "";
   });
 
   // Individual Excel input
   document.getElementById("excelInput").addEventListener("change", async (e) => {
-    const f = e.target.files && e.target.files[0];
-    if (f) {
-      parseExcelBuffer(await f.arrayBuffer(), f.name);
+    try {
+      const f = e.target.files && e.target.files[0];
+      if (f) {
+        parseExcelBuffer(await f.arrayBuffer(), f.name);
+      }
+    } catch (err) {
+      console.error("Excel load failed:", err);
+      showUploadError(`Could not read Excel file: ${err.message || err}`);
+    } finally {
+      e.target.value = "";
     }
-    e.target.value = "";
   });
 
   // Individual & Folder Template inputs
   document.getElementById("templatesInput").addEventListener("change", async (e) => {
-    const files = Array.from(e.target.files || []).map((f) => ({ file: f, path: f.name }));
-    await ingestFilesList(files, null);
-    e.target.value = "";
+    try {
+      const files = Array.from(e.target.files || []).map((f) => ({ file: f, path: f.name }));
+      await ingestFilesList(files, null);
+    } catch (err) {
+      console.error("Templates load failed:", err);
+      showUploadError(`Could not load Word templates: ${err.message || err}`);
+    } finally {
+      e.target.value = "";
+    }
   });
 
   document.getElementById("templatesFolderInput").addEventListener("change", async (e) => {
-    const files = Array.from(e.target.files || []).map((f) => ({
-      file: f,
-      path: f.webkitRelativePath || f.name,
-    }));
-    await ingestFilesList(files, "school");
-    e.target.value = "";
+    try {
+      const files = Array.from(e.target.files || []).map((f) => ({
+        file: f,
+        path: f.webkitRelativePath || f.name,
+      }));
+      await ingestFilesList(files, "school");
+    } catch (err) {
+      console.error("Templates folder load failed:", err);
+      showUploadError(`Could not load Templates folder: ${err.message || err}`);
+    } finally {
+      e.target.value = "";
+    }
   });
 
   document.getElementById("secretaryFolderInput").addEventListener("change", async (e) => {
-    const files = Array.from(e.target.files || []).map((f) => ({
-      file: f,
-      path: f.webkitRelativePath || f.name,
-    }));
-    await ingestFilesList(files, "secretary");
-    e.target.value = "";
+    try {
+      const files = Array.from(e.target.files || []).map((f) => ({
+        file: f,
+        path: f.webkitRelativePath || f.name,
+      }));
+      await ingestFilesList(files, "secretary");
+    } catch (err) {
+      console.error("Secretary folder load failed:", err);
+      showUploadError(`Could not load Secretary folder: ${err.message || err}`);
+    } finally {
+      e.target.value = "";
+    }
   });
 
   // Template Group Checkboxes
@@ -2776,6 +2899,7 @@ function initApp() {
     state.templates.clear();
     state.preview.templateId = "";
     state.preview.lastRenderedTemplateId = "";
+    clearGeneratedOutputs();
     revokeActivePreviewBlobs();
     document.getElementById("docxRenderContainer").replaceChildren();
     document.getElementById("docxStyleContainer").replaceChildren();
