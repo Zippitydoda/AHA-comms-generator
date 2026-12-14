@@ -487,3 +487,305 @@ test("4. PDF export naming, smart page-break slicing, and clickable PDF link gen
   assert.ok(pdfAscii.startsWith("%PDF-"), "Expected valid %PDF header");
   assert.ok(pdfAscii.includes(mergeInfo.friendlyUrl), "Expected clickable Friendly URL annotation in PDF");
 });
+
+test("5. Dynamic Excel merge fields: flexible matching, auto date detection, unmatched tags, and template analysis", async () => {
+  const { app, XLSX, JSZip } = loadAppContext();
+
+  // Build an in-memory Excel workbook with core + custom columns (text, number, formatted date, blank)
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    [
+      "School Name",
+      "Principal Name",
+      "Fundraising Goal",
+      "Assembly Day",
+      "Kickoff Celebration Date",
+      "Blank Extra",
+    ],
+    [
+      "Lincoln Elementary",
+      "Dr. Rivera",
+      5000,
+      46391, // Excel serial for 2027-01-04 (formatted as Excel date below)
+      46412, // Excel serial for 2027-01-25 (detected via "Date" in header)
+      "",
+    ],
+  ]);
+  // Apply an explicit Excel date number format to "Assembly Day" (cell D2) even though header lacks "Date"
+  ws["D2"].t = "n";
+  ws["D2"].z = "m/d/yyyy";
+
+  XLSX.utils.book_append_sheet(wb, ws, "Comms Mail Merge");
+  const excelBuf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+  app.parseExcelBuffer(excelBuf, "Custom Merge.xlsx");
+
+  assert.equal(app.state.schools.length, 1);
+  assert.ok(app.state.excelDateColumns.has("Assembly Day"), "Expected Excel date format to be auto-detected");
+  assert.ok(app.state.excelDateColumns.has("Kickoff Celebration Date"), "Expected 'Date' header to be detected");
+  assert.ok(!app.state.excelDateColumns.has("Fundraising Goal"), "Plain numeric column must not be treated as a date");
+
+  // Build a minimal .docx with flexible placeholder formats, split runs, blank match, and an unmatched tag
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>School: {{SchoolName}} | Principal: {{Principal Name}} / {{principal_name}} / {{PRINCIPAL-NAME}}</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Split run: {{Principal</w:t></w:r><w:r><w:t> Name}}</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Goal: \${{FundraisingGoal}} | Assembly: {{AssemblyDay}} | Celebration: {{Kickoff_Celebration_Date}}</w:t></w:r></w:p>
+    <w:p><w:r><w:t>Blank: [{{BlankExtra}}] | Unmatched: {{TypoField}}</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+
+  const tmplZip = new JSZip();
+  tmplZip.file("word/document.xml", docXml);
+  const tmplBuf = await tmplZip.generateAsync({ type: "uint8array" });
+
+  // Verify placeholder extraction catches split-run placeholders and preserves order
+  const placeholders = await app.extractPlaceholdersFromDocx(tmplBuf);
+  assert.ok(placeholders.includes("{{SchoolName}}"));
+  assert.ok(placeholders.includes("{{Principal Name}}"));
+  assert.ok(placeholders.includes("{{principal_name}}"));
+  assert.ok(placeholders.includes("{{PRINCIPAL-NAME}}"));
+  assert.ok(placeholders.includes("{{FundraisingGoal}}"));
+  assert.ok(placeholders.includes("{{AssemblyDay}}"));
+  assert.ok(placeholders.includes("{{Kickoff_Celebration_Date}}"));
+  assert.ok(placeholders.includes("{{BlankExtra}}"));
+  assert.ok(placeholders.includes("{{TypoField}}"));
+
+  // Verify analyzeTemplateMergeFields classifies core, extra, date, and unmatched fields
+  const row = app.state.schools[0];
+  const analysis = app.analyzeTemplateMergeFields(placeholders, row, app.state.excelColumns);
+  assert.equal(analysis.unmatched.length, 1);
+  assert.equal(analysis.unmatched[0].token, "{{TypoField}}");
+
+  const principalMatch = analysis.matched.find((m) => m.token === "{{Principal Name}}");
+  assert.equal(principalMatch.col, "Principal Name");
+  assert.equal(principalMatch.isExtra, true);
+  assert.equal(principalMatch.isDate, false);
+
+  const assemblyMatch = analysis.matched.find((m) => m.token === "{{AssemblyDay}}");
+  assert.equal(assemblyMatch.col, "Assembly Day");
+  assert.equal(assemblyMatch.isExtra, true);
+  assert.equal(assemblyMatch.isDate, true);
+
+  const schoolMatch = analysis.matched.find((m) => m.token === "{{SchoolName}}");
+  assert.equal(schoolMatch.isExtra, false);
+
+  // Verify full .docx merge output
+  const mergeInfo = app.buildReplacements(row);
+  const outBytes = await app.generateMergedDocx(tmplBuf, mergeInfo, { previewFast: false });
+  const outZip = await JSZip.loadAsync(outBytes);
+  const outParas = extractParagraphTexts(
+    await outZip.file("word/document.xml").async("string"),
+    app
+  );
+
+  assert.equal(
+    outParas[0],
+    "School: Lincoln Elementary | Principal: Dr. Rivera / Dr. Rivera / Dr. Rivera"
+  );
+  assert.equal(outParas[1], "Split run: Dr. Rivera");
+  assert.equal(
+    outParas[2],
+    "Goal: $5000 | Assembly: Jan 04 | Celebration: Jan 25"
+  );
+  assert.equal(outParas[3], "Blank: [] | Unmatched: {{TypoField}}");
+});
+
+test("6. Multi-sheet tracker workbook: selects Comms tab, skips Row 1 banner, maps headers, and cleans formula-blank 0/1899 values", async () => {
+  const { app, XLSX, JSZip } = loadAppContext();
+
+  const wb = XLSX.utils.book_new();
+
+  // Hidden Sheet 1 (School_Info X) — must be ignored
+  const hiddenWs = XLSX.utils.aoa_to_sheet([
+    ["School", "City"],
+    ["Wrong Sheet School", "Nowhere"],
+  ]);
+  XLSX.utils.book_append_sheet(wb, hiddenWs, "School_Info X");
+  wb.Workbook = { Sheets: [{ name: "School_Info X", Hidden: 1 }] };
+
+  // Sheet 2: Comms (with Row 1 section banner, Row 2 headers with newlines/double spaces, and formula-blank 0 / 1899 dates)
+  const commsWs = XLSX.utils.aoa_to_sheet([
+    ["ALL SCHOOL COMMUNICATION", "COMMUNICATION PLAN", "", "", "", "", "INDIVIDUAL ALL SCHOOL COMMUNICATION"],
+    [
+      "School Name",
+      "Preferred Comms Format",
+      "Date:  Comms Plan",
+      "Date:  Staff",
+      "Date:  Save the Date",
+      "Date:  Kickoff Day",
+      "Date:  \nMid \nEvent",
+      "Date:  \nLast Chance",
+      "Date:  Thanks & Social Media",
+      "Kickoff Date",
+      "Donations Due",
+      "Teacher STD",
+      "Teacher MidEvent",
+      "Teacher Last Chance",
+      "Volunteer Name",
+      "Volunteer Email Address",
+      "Comms Name",
+      "Comms Email Address",
+      "Target Gift Cards",
+      "Friendly URL",
+      "Grab Bags",
+      "Incentives",
+      "Google Drive Comms Folder Link",
+    ],
+    [
+      "Ada Deer Elementary",
+      "Google Doc",
+      46363, // Dec 07
+      46370, // Dec 14
+      46370, // Dec 14
+      46391, // Jan 04
+      46400, // Jan 13
+      46407, // Jan 20
+      46409, // Jan 22
+      46391, // Jan 04
+      46412, // Jan 25
+      46371, // Dec 15
+      46401, // Jan 14
+      46409, // Jan 22
+      "Tammy",
+      "tlgrady@madison.k12.wi.us",
+      "Stephanie",
+      "smthurow@madison.k12.wi.us",
+      "Earn up to $50 in Target gift cards!",
+      "http://www2.heart.org/site/TR?fr_id=13401&pg=company&company_id=574684",
+      "Complete KHC before kickoff for a grab bag!",
+      "Raise $100 to win a warmie!\nTop fundraiser names the gym!",
+      "https://drive.google.com/drive/folders/ada-deer",
+    ],
+    [
+      "Hawthorne Elementary",
+      "Google Doc",
+      46475,
+      46482,
+      46482,
+      46489,
+      null,
+      null,
+      null,
+      46489,
+      46503,
+      46483,
+      1, // 12/31/1899 formula artifact (=S4+1 where S4 is blank)
+      0, // 12/30/1899 formula artifact (=W4 where W4 is blank)
+      "Antonio",
+      "jcruzrodrigu@madison.k12.wi.us",
+      0, // formula-blank Comms Name
+      0, // formula-blank Comms Email
+      "",
+      0, // formula-blank Friendly URL
+      "",
+      0, // formula-blank Incentives
+      "",
+    ],
+  ]);
+  // Mark date formats on Comms date cells
+  ["C3", "D3", "E3", "F3", "G3", "H3", "I3", "J3", "K3", "L3", "M3", "N3", "M4", "N4"].forEach((addr) => {
+    if (commsWs[addr]) commsWs[addr].z = "m/d/yyyy";
+  });
+  // Mark formula-blank cells with formulas
+  commsWs["M4"].f = "G4+1";
+  commsWs["N4"].f = "I4";
+  commsWs["Q4"].f = "School_Info!W26";
+  commsWs["R4"].f = "School_Info!X26";
+  commsWs["T4"].f = "School_Info!F26";
+  commsWs["V4"].f = "Event_Details!N26";
+
+  XLSX.utils.book_append_sheet(wb, commsWs, "Comms");
+  wb.Workbook.Sheets.push({ name: "Comms", Hidden: 0 });
+
+  // Sheet 3: Comms Mail Merge (must NOT be selected when Comms tab exists)
+  const legacyWs = XLSX.utils.aoa_to_sheet([
+    ["School Name"],
+    ["Legacy Tab School"],
+  ]);
+  XLSX.utils.book_append_sheet(wb, legacyWs, "Comms Mail Merge");
+  wb.Workbook.Sheets.push({ name: "Comms Mail Merge", Hidden: 0 });
+
+  const buf = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+  app.parseExcelBuffer(buf, "FY27 KHC Tracker.xlsx");
+
+  assert.equal(app.state.schools.length, 2, "Expected 2 schools from Comms tab");
+  assert.equal(app.state.schools[0]["School Name"], "Ada Deer Elementary");
+  assert.equal(app.state.schools[1]["School Name"], "Hawthorne Elementary");
+
+  // Verify core + extra Comms merge fields on Ada Deer Elementary
+  const adaInfo = app.buildReplacements(app.state.schools[0]);
+  assert.equal(adaInfo.textMap["{{SchoolName}}"], "Ada Deer Elementary");
+  assert.equal(adaInfo.textMap["{{CommsName}}"], "Stephanie");
+  assert.equal(adaInfo.textMap["{{VolunteerName}}"], "Tammy");
+  assert.equal(adaInfo.textMap["{{SaveTheDate}}"], "Dec 14");
+  assert.equal(adaInfo.textMap["{{KickoffDate}}"], "Jan 04");
+  assert.equal(adaInfo.textMap["{{MidEvent}}"], "Jan 13");
+  assert.equal(adaInfo.textMap["{{LastChance}}"], "Jan 20");
+  assert.equal(adaInfo.textMap["{{DonationsDueDate}}"], "Jan 25");
+  assert.equal(adaInfo.textMap["{{SaveTheDateDate}}"], "Dec 15");
+  assert.equal(adaInfo.textMap["{{MidEventDate}}"], "Jan 14");
+  assert.equal(adaInfo.textMap["{{LastChanceTeacherDate}}"], "Jan 22");
+  assert.equal(adaInfo.driveLink, "https://drive.google.com/drive/folders/ada-deer");
+  assert.equal(adaInfo.normalizedMap["targetgiftcards"].value, "Earn up to $50 in Target gift cards!");
+  assert.equal(adaInfo.normalizedMap["grabbags"].value, "Complete KHC before kickoff for a grab bag!");
+
+  // Verify Hawthorne Elementary formula-blank 0s and 12/30/1899 / 12/31/1899 dates become empty strings
+  const hawthorneInfo = app.buildReplacements(app.state.schools[1]);
+  assert.equal(hawthorneInfo.textMap["{{CommsName}}"], "");
+  assert.equal(hawthorneInfo.textMap["{{CommsEmail}}"], "");
+  assert.equal(hawthorneInfo.textMap["{{FriendlyURL}}"], "");
+  assert.equal(hawthorneInfo.textMap["{{Incentives}}"], "");
+  assert.equal(hawthorneInfo.textMap["{{MidEventDate}}"], "");
+  assert.equal(hawthorneInfo.textMap["{{LastChanceTeacherDate}}"], "");
+
+  // Verify template merging populates Comms-specific fields like {{TargetGiftCards}}, {{GiftCards}}, {{GrabBags}}, and {{DonationsDue}}
+  const docXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p><w:r><w:t>{{SchoolName}} | Due: {{DonationsDue}} | Gift Cards: {{GiftCards}} | Bags: {{GrabBags}}</w:t></w:r></w:p>
+  </w:body>
+</w:document>`;
+  const tmplZip = new JSZip();
+  tmplZip.file("word/document.xml", docXml);
+  const tmplBuf = await tmplZip.generateAsync({ type: "uint8array" });
+
+  const mergedBytes = await app.generateMergedDocx(tmplBuf, adaInfo, { previewFast: false });
+  const mergedZip = await JSZip.loadAsync(mergedBytes);
+  const paras = extractParagraphTexts(await mergedZip.file("word/document.xml").async("string"), app);
+  assert.equal(
+    paras[0],
+    "Ada Deer Elementary | Due: Jan 25 | Gift Cards: Earn up to $50 in Target gift cards! | Bags: Complete KHC before kickoff for a grab bag!"
+  );
+
+  // Verify updated 9-file Secretary Emails list classification & ordering
+  const newSecretaryFiles = [
+    "8 TEMPLATE - FY27 Last Chance.docx",
+    "1 TEMPLATE - FY27 Communication Plan.docx",
+    "3 TEMPLATE - School Led Kickoff Reminder.docx",
+    "3 TEMPLATE - AHA Led Kickoff Reminder.docx",
+    "2 TEMPLATE - FY27 Staff.docx",
+    "4 TEMPLATE - FY27 Save the Date.docx",
+    "5 TEMPLATE - FY27 Kickoff.docx",
+    "6 TEMPLATE - FY27 Mid Event.docx",
+    "7 TEMPLATE - FY27 Final Social Media Reminder.docx",
+  ];
+  for (const name of newSecretaryFiles) {
+    app.registerTemplateBuffer(name, tmplBuf, name, null);
+  }
+  const orderedSec = app.getOrderedTemplates({ includeDisabledGroups: false }).filter((t) => t.category === "secretary");
+  assert.deepEqual(
+    Array.from(orderedSec, (t) => t.name),
+    [
+      "1 TEMPLATE - FY27 Communication Plan.docx",
+      "2 TEMPLATE - FY27 Staff.docx",
+      "3 TEMPLATE - AHA Led Kickoff Reminder.docx",
+      "3 TEMPLATE - School Led Kickoff Reminder.docx",
+      "4 TEMPLATE - FY27 Save the Date.docx",
+      "5 TEMPLATE - FY27 Kickoff.docx",
+      "6 TEMPLATE - FY27 Mid Event.docx",
+      "7 TEMPLATE - FY27 Final Social Media Reminder.docx",
+      "8 TEMPLATE - FY27 Last Chance.docx",
+    ]
+  );
+});

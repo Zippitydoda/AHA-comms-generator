@@ -25,24 +25,29 @@ const EXPECTED_SECRETARY_TEMPLATES = [
     fyPattern: /^2\s+TEMPLATE\s*-\s*FY\d{2}\s+Staff\.docx$/i,
   },
   {
-    name: "3 TEMPLATE - FY27 Save the Date.docx",
+    name: "3 TEMPLATE - AHA Led Kickoff Reminder.docx",
+    dateCol: "Date: AHA Led Kickoff Reminder",
+    fyPattern: /^3\s+TEMPLATE\s*-\s*(?:FY\d{2}\s+)?AHA Led Kickoff Reminder\.docx$/i,
+  },
+  {
+    name: "3 TEMPLATE - School Led Kickoff Reminder.docx",
+    dateCol: "Date: School Led Kickoff Reminder",
+    fyPattern: /^3\s+TEMPLATE\s*-\s*(?:FY\d{2}\s+)?School Led Kickoff Reminder\.docx$/i,
+  },
+  {
+    name: "4 TEMPLATE - FY27 Save the Date.docx",
     dateCol: "Save the Date",
-    fyPattern: /^3\s+TEMPLATE\s*-\s*FY\d{2}\s+Save the Date\.docx$/i,
+    fyPattern: /^4\s+TEMPLATE\s*-\s*FY\d{2}\s+Save the Date\.docx$/i,
   },
   {
-    name: "4 TEMPLATE - FY27 Kickoff.docx",
+    name: "5 TEMPLATE - FY27 Kickoff.docx",
     dateCol: "Kickoff Date",
-    fyPattern: /^4\s+TEMPLATE\s*-\s*FY\d{2}\s+Kickoff\.docx$/i,
+    fyPattern: /^5\s+TEMPLATE\s*-\s*FY\d{2}\s+Kickoff\.docx$/i,
   },
   {
-    name: "5 TEMPLATE - FY27 Mid Event.docx",
+    name: "6 TEMPLATE - FY27 Mid Event.docx",
     dateCol: "Mid Event",
-    fyPattern: /^5\s+TEMPLATE\s*-\s*FY\d{2}\s+Mid Event\.docx$/i,
-  },
-  {
-    name: "6 TEMPLATE - FY27 Last Chance.docx",
-    dateCol: "Last Chance",
-    fyPattern: /^6\s+TEMPLATE\s*-\s*FY\d{2}\s+Last Chance\.docx$/i,
+    fyPattern: /^6\s+TEMPLATE\s*-\s*FY\d{2}\s+Mid Event\.docx$/i,
   },
   {
     name: "7 TEMPLATE - FY27 Final Social Media Reminder.docx",
@@ -50,9 +55,9 @@ const EXPECTED_SECRETARY_TEMPLATES = [
     fyPattern: /^7\s+TEMPLATE\s*-\s*FY\d{2}\s+Final Social Media Reminder\.docx$/i,
   },
   {
-    name: "SCHOOL - Kickoff Reminder.docx",
-    dateCol: null,
-    fyPattern: null,
+    name: "8 TEMPLATE - FY27 Last Chance.docx",
+    dateCol: "Last Chance",
+    fyPattern: /^8\s+TEMPLATE\s*-\s*FY\d{2}\s+Last Chance\.docx$/i,
   },
 ];
 
@@ -73,6 +78,89 @@ const REQUIRED_EXCEL_COLUMNS = [
   "Last Chance Teacher Date",
 ];
 
+const CORE_DATE_COLUMNS = new Set([
+  "Kickoff Date",
+  "Donations Due Date",
+  "Save the Date",
+  "Staff Email Date",
+  "Save the Date Teacher Date",
+  "Mid Event",
+  "Mid Event Teacher Date",
+  "Last Chance",
+  "Last Chance Teacher Date",
+  "Final Social Media",
+]);
+
+const CORE_EDITOR_COLUMNS = new Set([
+  "School Name",
+  "Comms Name",
+  "Volunteer Name",
+  "Incentives",
+  "Save the Date",
+  "Kickoff Date",
+  "Mid Event",
+  "Last Chance",
+  "Donations Due Date",
+  "Save the Date Teacher Date",
+  "Mid Event Teacher Date",
+  "Last Chance Teacher Date",
+  "Friendly URL",
+  "Google Drive Folder Link",
+]);
+
+const MERGE_KEY_ALIASES = {
+  savethedatedate: "Save the Date Teacher Date",
+  mideventdate: "Mid Event Teacher Date",
+  lastchancedate: "Last Chance Teacher Date",
+  donationsdue: "Donations Due Date",
+  teacherstd: "Save the Date Teacher Date",
+  teachermidevent: "Mid Event Teacher Date",
+  teacherlastchance: "Last Chance Teacher Date",
+  volunteeremailaddress: "Volunteer Email",
+  commsemailaddress: "Comms Email",
+  googledrivecommsfolderlink: "Google Drive Folder Link",
+  datesavethedate: "Save the Date",
+  datestaff: "Staff Email Date",
+  datemidevent: "Mid Event",
+  datelastchance: "Last Chance",
+  datethankssocialmedia: "Final Social Media",
+  giftcards: "Target Gift Cards",
+};
+
+const COMMS_HEADER_TO_CANONICAL = {
+  schoolname: "School Name",
+  volunteername: "Volunteer Name",
+  volunteeremailaddress: "Volunteer Email",
+  commsname: "Comms Name",
+  commsemailaddress: "Comms Email",
+  friendlyurl: "Friendly URL",
+  googledrivecommsfolderlink: "Google Drive Folder Link",
+  kickoffdate: "Kickoff Date",
+  donationsdue: "Donations Due Date",
+  incentives: "Incentives",
+  datesavethedate: "Save the Date",
+  datestaff: "Staff Email Date",
+  teacherstd: "Save the Date Teacher Date",
+  datemidevent: "Mid Event",
+  teachermidevent: "Mid Event Teacher Date",
+  datelastchance: "Last Chance",
+  teacherlastchance: "Last Chance Teacher Date",
+  datethankssocialmedia: "Final Social Media",
+};
+
+const CORE_TEXT_OR_LINK_COLUMNS = new Set([
+  "School Name",
+  "Volunteer Name",
+  "Volunteer Email",
+  "Comms Name",
+  "Comms Email",
+  "Friendly URL",
+  "Google Drive Folder Link",
+  "Incentives",
+  "Target Gift Cards",
+  "Grab Bags",
+]);
+
 const MONTHS_SHORT = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -84,7 +172,9 @@ const XML_NS = "http://www.w3.org/XML/1998/namespace";
 // Application State
 const state = {
   schools: [], // Parsed school row objects + { _selected, _original, _modifiedCols }
-  templates: new Map(), // Map<templateId, { id, name, buf, category, dateCol }>
+  excelColumns: [], // Ordered list of column headers from uploaded Excel sheet
+  excelDateColumns: new Set(), // Column headers detected as Excel dates
+  templates: new Map(), // Map<templateId, { id, name, buf, category, dateCol, placeholders }>
   groupToggles: {
     school: true,
     secretary: true,
@@ -119,15 +209,17 @@ function cleanStr(val) {
 }
 
 function normalizeHttpUrl(val) {
+  if (val === 0) return "";
   const s = cleanStr(val);
-  if (!s) return "";
+  if (!s || s === "0") return "";
   if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s;
   return `https://${s.replace(/^\/+/, "")}`;
 }
 
 function formatIncentives(val) {
+  if (val === 0) return "";
   const text = cleanStr(val);
-  if (!text) return "";
+  if (!text || text === "0") return "";
   const lines = [];
   for (const line of text.split("\n")) {
     const cleaned = line.trim().replace(/^[•\-*]+\s*/, "").trim();
@@ -142,14 +234,17 @@ function parseExcelDateParts(val) {
   if (isMissing(val)) return null;
 
   if (typeof val === "number") {
+    // Reject Excel epoch/blank-formula serials (0 = 1899-12-30, 1 = 1899-12-31, 2 = 1900-01-01)
+    if (val <= 2) return null;
     const parsed = XLSX.SSF.parse_date_code(val);
-    if (parsed && parsed.y && parsed.m && parsed.d) {
+    if (parsed && parsed.y > 1900 && parsed.m && parsed.d) {
       return { y: parsed.y, m: parsed.m, d: parsed.d };
     }
     return null;
   }
 
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    if (val.getFullYear() <= 1900) return null;
     return {
       y: val.getFullYear(),
       m: val.getMonth() + 1,
@@ -163,26 +258,32 @@ function parseExcelDateParts(val) {
   // ISO YYYY-MM-DD (avoid UTC shift)
   const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
   if (iso) {
-    return { y: Number(iso[1]), m: Number(iso[2]), d: Number(iso[3]) };
+    const y = Number(iso[1]);
+    if (y <= 1900) return null;
+    return { y, m: Number(iso[2]), d: Number(iso[3]) };
   }
 
   // US M/D/YYYY or M-D-YYYY
   const us = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
   if (us) {
     const yr = us[3].length === 2 ? 2000 + Number(us[3]) : Number(us[3]);
+    if (yr <= 1900) return null;
     return { y: yr, m: Number(us[1]), d: Number(us[2]) };
   }
 
   // Pure numeric Excel serial stored as string
   if (/^\d+(\.\d+)?$/.test(s)) {
-    const parsed = XLSX.SSF.parse_date_code(Number(s));
-    if (parsed && parsed.y && parsed.m && parsed.d) {
+    const num = Number(s);
+    if (num <= 2) return null;
+    const parsed = XLSX.SSF.parse_date_code(num);
+    if (parsed && parsed.y > 1900 && parsed.m && parsed.d) {
       return { y: parsed.y, m: parsed.m, d: parsed.d };
     }
   }
 
   const fallback = new Date(s);
   if (!Number.isNaN(fallback.getTime())) {
+    if (fallback.getFullYear() <= 1900) return null;
     return {
       y: fallback.getFullYear(),
       m: fallback.getMonth() + 1,
@@ -217,40 +318,133 @@ function sanitizeFilename(name) {
   return String(name || "").replace(/[<>:"/\\|?*]/g, "").trim();
 }
 
+function normalizeMergeKey(name) {
+  return String(name || "")
+    .replace(/^\{\{|\}\}$/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+}
+
+function isDateColumn(colName, val) {
+  if (!colName) return false;
+  if (CORE_DATE_COLUMNS.has(colName)) return true;
+  if (state.excelDateColumns && state.excelDateColumns.has(colName)) return true;
+  if (/\bdate\b/i.test(colName)) return true;
+  if (val instanceof Date && !Number.isNaN(val.getTime())) return true;
+  return false;
+}
+
+function formatMergeColumnValue(colName, val) {
+  const norm = normalizeMergeKey(colName);
+  if (norm === "incentives") return formatIncentives(val);
+  if (norm === "friendlyurl" || norm === "googledrivefolderlink") {
+    return normalizeHttpUrl(val);
+  }
+  if (isDateColumn(colName, val)) return formatDateText(val);
+  return cleanStr(val);
+}
+
+function buildNormalizedLookupFromMap(textMap) {
+  const map = Object.create(null);
+  if (!textMap) return map;
+  for (const [key, value] of Object.entries(textMap)) {
+    if (!key) continue;
+    const norm = normalizeMergeKey(key);
+    if (!norm) continue;
+    if (!(norm in map)) {
+      map[norm] = {
+        value: value == null ? "" : String(value),
+        isIncentives: norm === "incentives",
+      };
+    }
+  }
+  return map;
+}
+
 function buildReplacements(row) {
   const schoolName = cleanStr(row["School Name"]);
   const friendlyUrl = normalizeHttpUrl(row["Friendly URL"]);
   const driveLink = normalizeHttpUrl(row["Google Drive Folder Link"]);
+
+  const textMap = {
+    "{{SchoolName}}": schoolName,
+    "{{VolunteerName}}": cleanStr(row["Volunteer Name"]),
+    "{{VolunteerEmail}}": cleanStr(row["Volunteer Email"]),
+    "{{CommsName}}": cleanStr(row["Comms Name"]),
+    "{{COMMSNAME}}": cleanStr(row["Comms Name"]),
+    "{{CommsEmail}}": cleanStr(row["Comms Email"]),
+    "{{FriendlyURL}}": friendlyUrl,
+    "{{KickoffDate}}": formatDateText(row["Kickoff Date"]),
+    "{{DonationsDueDate}}": formatDateText(row["Donations Due Date"]),
+    "{{Incentives}}": formatIncentives(row["Incentives"]),
+    "{{GoogleDriveFolderLink}}": driveLink,
+    "{{SaveTheDate}}": formatDateText(row["Save the Date"]),
+    "{{StaffEmailDate}}": formatDateText(row["Staff Email Date"]),
+    "{{SaveTheDateDate}}": formatDateText(row["Save the Date Teacher Date"]),
+    "{{SaveTheDateTeacherDate}}": formatDateText(row["Save the Date Teacher Date"]),
+    "{{MidEvent}}": formatDateText(row["Mid Event"]),
+    "{{MidEventDate}}": formatDateText(row["Mid Event Teacher Date"]),
+    "{{MidEventTeacherDate}}": formatDateText(row["Mid Event Teacher Date"]),
+    "{{LastChance}}": formatDateText(row["Last Chance"]),
+    "{{LastChanceDate}}": formatDateText(row["Last Chance Teacher Date"]),
+    "{{LastChanceTeacherDate}}": formatDateText(row["Last Chance Teacher Date"]),
+    "{{FinalSocialMedia}}": formatDateText(row["Final Social Media"]),
+  };
+
+  const normalizedMap = Object.create(null);
+
+  // Dynamically populate from every non-internal column present on the row
+  for (const [colName, rawVal] of Object.entries(row || {})) {
+    if (!colName || colName.startsWith("_")) continue;
+    const norm = normalizeMergeKey(colName);
+    if (!norm) continue;
+    const formatted = formatMergeColumnValue(colName, rawVal);
+    normalizedMap[norm] = {
+      col: colName,
+      value: formatted,
+      isIncentives: norm === "incentives",
+    };
+
+    // Expose extra columns in textMap under a canonical {{NoSpaces}} key too
+    const canonicalTag = `{{${colName.replace(/\s+/g, "")}}}`;
+    const alreadyInTextMap = Object.keys(textMap).some(
+      (k) => normalizeMergeKey(k) === norm
+    );
+    if (!alreadyInTextMap) {
+      textMap[canonicalTag] = formatted;
+    }
+  }
+
+  // Register legacy aliases (e.g. {{SaveTheDateDate}} -> Save the Date Teacher Date)
+  for (const [aliasNorm, targetCol] of Object.entries(MERGE_KEY_ALIASES)) {
+    if (targetCol in (row || {})) {
+      normalizedMap[aliasNorm] = {
+        col: targetCol,
+        value: formatMergeColumnValue(targetCol, row[targetCol]),
+        isIncentives: false,
+      };
+    }
+  }
+
+  // Ensure any hardcoded textMap entries (for rows missing some columns) still exist
+  for (const [key, value] of Object.entries(textMap)) {
+    const norm = normalizeMergeKey(key);
+    if (norm && !(norm in normalizedMap)) {
+      normalizedMap[norm] = {
+        col: null,
+        value: value == null ? "" : String(value),
+        isIncentives: norm === "incentives",
+      };
+    }
+  }
 
   return {
     schoolName,
     safeSchoolName: sanitizeFilename(schoolName) || "School",
     friendlyUrl,
     driveLink,
-    textMap: {
-      "{{SchoolName}}": schoolName,
-      "{{VolunteerName}}": cleanStr(row["Volunteer Name"]),
-      "{{VolunteerEmail}}": cleanStr(row["Volunteer Email"]),
-      "{{CommsName}}": cleanStr(row["Comms Name"]),
-      "{{COMMSNAME}}": cleanStr(row["Comms Name"]),
-      "{{CommsEmail}}": cleanStr(row["Comms Email"]),
-      "{{FriendlyURL}}": friendlyUrl,
-      "{{KickoffDate}}": formatDateText(row["Kickoff Date"]),
-      "{{DonationsDueDate}}": formatDateText(row["Donations Due Date"]),
-      "{{Incentives}}": formatIncentives(row["Incentives"]),
-      "{{GoogleDriveFolderLink}}": driveLink,
-      "{{SaveTheDate}}": formatDateText(row["Save the Date"]),
-      "{{StaffEmailDate}}": formatDateText(row["Staff Email Date"]),
-      "{{SaveTheDateDate}}": formatDateText(row["Save the Date Teacher Date"]),
-      "{{SaveTheDateTeacherDate}}": formatDateText(row["Save the Date Teacher Date"]),
-      "{{MidEvent}}": formatDateText(row["Mid Event"]),
-      "{{MidEventDate}}": formatDateText(row["Mid Event Teacher Date"]),
-      "{{MidEventTeacherDate}}": formatDateText(row["Mid Event Teacher Date"]),
-      "{{LastChance}}": formatDateText(row["Last Chance"]),
-      "{{LastChanceDate}}": formatDateText(row["Last Chance Teacher Date"]),
-      "{{LastChanceTeacherDate}}": formatDateText(row["Last Chance Teacher Date"]),
-      "{{FinalSocialMedia}}": formatDateText(row["Final Social Media"]),
-    },
+    textMap,
+    normalizedMap,
   };
 }
 
@@ -414,87 +608,100 @@ function getDirectChildRuns(parentEl) {
   return runs;
 }
 
-function replaceInRuns(xmlDoc, runs, replacements) {
+function replaceInRuns(xmlDoc, runs, replacements, normalizedMap = null) {
   if (!runs || runs.length === 0) return;
 
-  for (const [key, value] of Object.entries(replacements)) {
-    if (!key) continue;
-    const keyLower = key.toLowerCase();
-    let searchFrom = 0;
+  const lookup = normalizedMap || buildNormalizedLookupFromMap(replacements);
+  if (!lookup || Object.keys(lookup).length === 0) return;
 
-    while (true) {
-      const runTexts = runs.map(getRunText);
-      const fullText = runTexts.join("");
-      const matchStart = fullText.toLowerCase().indexOf(keyLower, searchFrom);
-      if (matchStart === -1) break;
-      const matchEnd = matchStart + key.length;
+  let searchFrom = 0;
 
-      let pos = 0;
-      let firstIdx = null;
-      let lastIdx = null;
-      let firstOffset = 0;
-      let lastOffset = 0;
+  while (true) {
+    const runTexts = runs.map(getRunText);
+    const fullText = runTexts.join("");
+    const tokenRegex = /\{\{[^{}]+\}\}/g;
+    tokenRegex.lastIndex = searchFrom;
+    const match = tokenRegex.exec(fullText);
+    if (!match) break;
 
-      for (let i = 0; i < runs.length; i++) {
-        const runStart = pos;
-        const runEnd = pos + runTexts[i].length;
-        if (firstIdx === null && runEnd > matchStart) {
-          firstIdx = i;
-          firstOffset = matchStart - runStart;
-        }
-        if (runStart < matchEnd) {
-          lastIdx = i;
-          lastOffset = matchEnd - runStart;
-        }
-        pos = runEnd;
-        if (pos >= matchEnd) break;
-      }
+    const rawToken = match[0];
+    const matchStart = match.index;
+    const matchEnd = matchStart + rawToken.length;
+    const norm = normalizeMergeKey(rawToken);
+    const entry = norm ? lookup[norm] : null;
 
-      if (firstIdx === null || lastIdx === null) break;
-
-      let replacementValue = value;
-      if (
-        keyLower === "{{incentives}}" &&
-        replacementValue &&
-        fullText.slice(0, matchStart).trim() &&
-        !fullText.slice(0, matchStart).endsWith("\n")
-      ) {
-        replacementValue = "\n" + replacementValue;
-      }
-
-      if (firstIdx === lastIdx) {
-        const t = runTexts[firstIdx];
-        setRunText(
-          xmlDoc,
-          runs[firstIdx],
-          t.slice(0, firstOffset) + replacementValue + t.slice(lastOffset)
-        );
-      } else {
-        setRunText(
-          xmlDoc,
-          runs[firstIdx],
-          runTexts[firstIdx].slice(0, firstOffset) + replacementValue
-        );
-        for (let i = firstIdx + 1; i < lastIdx; i++) {
-          setRunText(xmlDoc, runs[i], "");
-        }
-        setRunText(xmlDoc, runs[lastIdx], runTexts[lastIdx].slice(lastOffset));
-      }
-
-      searchFrom = matchStart + replacementValue.length;
+    if (!entry) {
+      // Leave unmatched {{...}} tags untouched so typos stand out
+      searchFrom = matchEnd;
+      continue;
     }
+
+    let pos = 0;
+    let firstIdx = null;
+    let lastIdx = null;
+    let firstOffset = 0;
+    let lastOffset = 0;
+
+    for (let i = 0; i < runs.length; i++) {
+      const runStart = pos;
+      const runEnd = pos + runTexts[i].length;
+      if (firstIdx === null && runEnd > matchStart) {
+        firstIdx = i;
+        firstOffset = matchStart - runStart;
+      }
+      if (runStart < matchEnd) {
+        lastIdx = i;
+        lastOffset = matchEnd - runStart;
+      }
+      pos = runEnd;
+      if (pos >= matchEnd) break;
+    }
+
+    if (firstIdx === null || lastIdx === null) break;
+
+    let replacementValue = entry.value;
+    if (
+      entry.isIncentives &&
+      replacementValue &&
+      fullText.slice(0, matchStart).trim() &&
+      !fullText.slice(0, matchStart).endsWith("\n")
+    ) {
+      replacementValue = "\n" + replacementValue;
+    }
+
+    if (firstIdx === lastIdx) {
+      const t = runTexts[firstIdx];
+      setRunText(
+        xmlDoc,
+        runs[firstIdx],
+        t.slice(0, firstOffset) + replacementValue + t.slice(lastOffset)
+      );
+    } else {
+      setRunText(
+        xmlDoc,
+        runs[firstIdx],
+        runTexts[firstIdx].slice(0, firstOffset) + replacementValue
+      );
+      for (let i = firstIdx + 1; i < lastIdx; i++) {
+        setRunText(xmlDoc, runs[i], "");
+      }
+      setRunText(xmlDoc, runs[lastIdx], runTexts[lastIdx].slice(lastOffset));
+    }
+
+    searchFrom = matchStart + replacementValue.length;
   }
 }
 
-function replaceTextInXmlString(xmlString, textMap) {
+function replaceTextInXmlString(xmlString, textMap, normalizedMap = null) {
   const prologMatch = xmlString.match(/^<\?xml[^?]*\?>\s*/);
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlString, "application/xml");
+  const lookup = normalizedMap || buildNormalizedLookupFromMap(textMap);
 
   const paragraphs = xmlDoc.getElementsByTagNameNS(W_NS, "p");
   for (let i = 0; i < paragraphs.length; i++) {
     const p = paragraphs[i];
-    replaceInRuns(xmlDoc, getDirectChildRuns(p), textMap);
+    replaceInRuns(xmlDoc, getDirectChildRuns(p), textMap, lookup);
 
     // Inspect runs inside <w:hyperlink>, <w:sdtContent>, <w:smartTag>, <w:ins>
     for (let child = p.firstChild; child; child = child.nextSibling) {
@@ -504,11 +711,11 @@ function replaceTextInXmlString(xmlString, textMap) {
         child.localName === "smartTag" ||
         child.localName === "ins"
       ) {
-        replaceInRuns(xmlDoc, getDirectChildRuns(child), textMap);
+        replaceInRuns(xmlDoc, getDirectChildRuns(child), textMap, lookup);
       } else if (child.localName === "sdt") {
         const sdtContents = child.getElementsByTagNameNS(W_NS, "sdtContent");
         for (let s = 0; s < sdtContents.length; s++) {
-          replaceInRuns(xmlDoc, getDirectChildRuns(sdtContents[s]), textMap);
+          replaceInRuns(xmlDoc, getDirectChildRuns(sdtContents[s]), textMap, lookup);
         }
       }
     }
@@ -519,6 +726,105 @@ function replaceTextInXmlString(xmlString, textMap) {
     serialized = prologMatch[0] + serialized;
   }
   return serialized;
+}
+
+function extractPlaceholdersFromXmlString(xmlString, foundSet, foundList) {
+  const parser = new DOMParser();
+  const xmlDoc = parser.parseFromString(xmlString, "application/xml");
+  const paragraphs = xmlDoc.getElementsByTagNameNS(W_NS, "p");
+
+  function scanRuns(runs) {
+    if (!runs || runs.length === 0) return;
+    const text = runs.map(getRunText).join("");
+    const matches = text.match(/\{\{[^{}]+\}\}/g);
+    if (!matches) return;
+    for (const token of matches) {
+      const key = token.trim();
+      if (!foundSet.has(key)) {
+        foundSet.add(key);
+        foundList.push(key);
+      }
+    }
+  }
+
+  for (let i = 0; i < paragraphs.length; i++) {
+    const p = paragraphs[i];
+    scanRuns(getDirectChildRuns(p));
+
+    for (let child = p.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
+      if (
+        child.localName === "hyperlink" ||
+        child.localName === "smartTag" ||
+        child.localName === "ins"
+      ) {
+        scanRuns(getDirectChildRuns(child));
+      } else if (child.localName === "sdt") {
+        const sdtContents = child.getElementsByTagNameNS(W_NS, "sdtContent");
+        for (let s = 0; s < sdtContents.length; s++) {
+          scanRuns(getDirectChildRuns(sdtContents[s]));
+        }
+      }
+    }
+  }
+}
+
+async function extractPlaceholdersFromDocx(templateBuffer) {
+  const zip = await JSZip.loadAsync(templateBuffer);
+  const xmlTargets = Object.keys(zip.files).filter((p) =>
+    /^word\/(document|header\d*|footer\d*)\.xml$/i.test(p)
+  );
+  const foundSet = new Set();
+  const foundList = [];
+  for (const xmlPath of xmlTargets) {
+    const xmlStr = await zip.file(xmlPath).async("string");
+    extractPlaceholdersFromXmlString(xmlStr, foundSet, foundList);
+  }
+  return foundList;
+}
+
+function analyzeTemplateMergeFields(placeholders, row = null, excelColumns = state.excelColumns) {
+  const matched = [];
+  const unmatched = [];
+  const colByNorm = Object.create(null);
+
+  const colsSource =
+    excelColumns && excelColumns.length > 0
+      ? excelColumns
+      : row
+        ? Object.keys(row).filter((k) => !k.startsWith("_"))
+        : [];
+
+  for (const col of colsSource) {
+    const norm = normalizeMergeKey(col);
+    if (norm && !(norm in colByNorm)) {
+      colByNorm[norm] = col;
+    }
+  }
+
+  for (const [aliasNorm, targetCol] of Object.entries(MERGE_KEY_ALIASES)) {
+    const targetNorm = normalizeMergeKey(targetCol);
+    if (targetNorm in colByNorm) {
+      colByNorm[aliasNorm] = colByNorm[targetNorm];
+    }
+  }
+
+  for (const token of placeholders || []) {
+    const norm = normalizeMergeKey(token);
+    const col = norm ? colByNorm[norm] : null;
+    if (col) {
+      matched.push({
+        token,
+        col,
+        isExtra: !CORE_EDITOR_COLUMNS.has(col),
+        isDate: isDateColumn(col, row ? row[col] : null),
+      });
+    } else {
+      unmatched.push({ token });
+    }
+  }
+
+  return { matched, unmatched };
 }
 
 function updateHyperlinksInRelsXml(relsXmlString, friendlyUrl, driveLink) {
@@ -565,7 +871,11 @@ async function generateMergedDocx(templateBuffer, mergeInfo, options = {}) {
   );
   for (const xmlPath of xmlTargets) {
     const originalXml = await zip.file(xmlPath).async("string");
-    const updatedXml = replaceTextInXmlString(originalXml, mergeInfo.textMap);
+    const updatedXml = replaceTextInXmlString(
+      originalXml,
+      mergeInfo.textMap,
+      mergeInfo.normalizedMap
+    );
     zip.file(xmlPath, updatedXml);
   }
 
@@ -599,20 +909,225 @@ async function generateMergedDocx(templateBuffer, mergeInfo, options = {}) {
 
 // ---------------- Excel & File Ingestion ----------------
 
-function parseExcelBuffer(buffer, fileName) {
-  const workbook = XLSX.read(buffer, { type: "array", raw: true, cellDates: false });
-  const firstSheetName = workbook.SheetNames[0];
-  const sheet = workbook.Sheets[firstSheetName];
-  const rawRows = XLSX.utils.sheet_to_json(sheet, { defval: null, raw: true });
+function normalizeHeaderText(raw) {
+  return String(raw || "").replace(/\s+/g, " ").trim();
+}
 
-  // Trim column headers cleanly
-  const normalizedRows = rawRows.map((r) => {
-    const cleanRow = {};
-    for (const [k, v] of Object.entries(r)) {
-      cleanRow[k.trim()] = v;
+function resolveCanonicalHeader(rawHeader) {
+  const cleaned = normalizeHeaderText(rawHeader);
+  if (!cleaned) return "";
+  const norm = normalizeMergeKey(cleaned);
+  return COMMS_HEADER_TO_CANONICAL[norm] || cleaned;
+}
+
+function findHeaderRowIndex(sheet) {
+  if (!sheet || !sheet["!ref"] || !XLSX.utils || !XLSX.utils.decode_range) {
+    return 0;
+  }
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  const maxRow = Math.min(range.e.r, range.s.r + 5);
+  for (let r = range.s.r; r <= maxRow; r++) {
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const cell = sheet[addr];
+      if (!cell || cell.v === undefined || cell.v === null) continue;
+      const norm = normalizeMergeKey(normalizeHeaderText(cell.v));
+      if (norm === "schoolname") {
+        return r;
+      }
     }
-    return cleanRow;
-  });
+  }
+  return range.s.r;
+}
+
+function isSheetHidden(workbook, sheetIndex) {
+  const meta = workbook && workbook.Workbook && workbook.Workbook.Sheets && workbook.Workbook.Sheets[sheetIndex];
+  return Boolean(meta && meta.Hidden);
+}
+
+function selectWorksheetForMerge(workbook) {
+  const names = workbook.SheetNames || [];
+  // 1. Prefer "Comms" tab (primary tracker tab)
+  const commsExact = names.find((n) => n.trim().toLowerCase() === "comms");
+  if (commsExact) return commsExact;
+
+  // 2. Next prefer "Comms Mail Merge" (legacy standalone workbook)
+  const mergeExact = names.find((n) => n.trim().toLowerCase() === "comms mail merge");
+  if (mergeExact) return mergeExact;
+
+  // 3. Otherwise pick the first visible sheet containing a "School Name" header
+  for (let i = 0; i < names.length; i++) {
+    if (isSheetHidden(workbook, i)) continue;
+    const sheet = workbook.Sheets[names[i]];
+    if (!sheet || !sheet["!ref"]) continue;
+    const range = XLSX.utils.decode_range(sheet["!ref"]);
+    const maxRow = Math.min(range.e.r, range.s.r + 5);
+    for (let r = range.s.r; r <= maxRow; r++) {
+      for (let c = range.s.c; c <= range.e.c; c++) {
+        const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+        if (cell && cell.v !== undefined && cell.v !== null) {
+          if (normalizeMergeKey(normalizeHeaderText(cell.v)) === "schoolname") {
+            return names[i];
+          }
+        }
+      }
+    }
+  }
+
+  // 4. Fallback to first visible sheet, or first sheet
+  const firstVisible = names.find((_, idx) => !isSheetHidden(workbook, idx));
+  return firstVisible || names[0];
+}
+
+function detectExcelDateColumns(sheet, headers, headerRowIdx = 0) {
+  const dateCols = new Set();
+  for (const h of headers) {
+    if (CORE_DATE_COLUMNS.has(h) || /\bdate\b/i.test(h)) {
+      dateCols.add(h);
+    }
+  }
+  if (!sheet || !sheet["!ref"] || !XLSX.utils || !XLSX.utils.decode_range) {
+    return dateCols;
+  }
+
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+  const colIndexToHeader = new Map();
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const addr = XLSX.utils.encode_cell({ r: headerRowIdx, c });
+    const cell = sheet[addr];
+    if (cell && cell.v !== undefined && cell.v !== null) {
+      const canonical = resolveCanonicalHeader(cell.v);
+      if (canonical) colIndexToHeader.set(c, canonical);
+    }
+  }
+
+  for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
+    for (const [c, header] of colIndexToHeader.entries()) {
+      if (dateCols.has(header)) continue;
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const cell = sheet[addr];
+      if (!cell || cell.v === undefined || cell.v === null || cell.v === "") continue;
+      if (cell.t === "d") {
+        dateCols.add(header);
+      } else if (
+        cell.t === "n" &&
+        cell.z &&
+        XLSX.SSF &&
+        typeof XLSX.SSF.is_date === "function" &&
+        XLSX.SSF.is_date(cell.z)
+      ) {
+        dateCols.add(header);
+      }
+    }
+  }
+
+  return dateCols;
+}
+
+function readRowsFromSheet(sheet, headerRowIdx, dateCols) {
+  if (!sheet || !sheet["!ref"]) return { headers: [], rows: [] };
+  const range = XLSX.utils.decode_range(sheet["!ref"]);
+
+  // Map column index -> canonical header (keep first occurrence if duplicate, prefer explicit Kickoff Date over Date: Kickoff Day)
+  const colDefs = [];
+  const seenCanonical = new Set();
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const cell = sheet[XLSX.utils.encode_cell({ r: headerRowIdx, c })];
+    if (!cell || cell.v === undefined || cell.v === null) continue;
+    const rawHeader = normalizeHeaderText(cell.v);
+    if (!rawHeader) continue;
+    const canonical = resolveCanonicalHeader(rawHeader);
+    colDefs.push({ c, rawHeader, canonical });
+    seenCanonical.add(canonical);
+  }
+
+  // Determine which columns are non-numeric (text/contact/URL/incentives) so formula-blank 0s are cleaned
+  const nonNumericCols = new Set(CORE_TEXT_OR_LINK_COLUMNS);
+  for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
+    for (const { c, canonical } of colDefs) {
+      if (nonNumericCols.has(canonical)) continue;
+      const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+      if (cell && cell.t === "s" && String(cell.v || "").trim() !== "") {
+        nonNumericCols.add(canonical);
+      }
+    }
+  }
+
+  const orderedHeaders = Array.from(seenCanonical);
+  const rows = [];
+
+  for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
+    const rowObj = {};
+    for (const h of orderedHeaders) {
+      rowObj[h] = null;
+    }
+
+    let hasAnyValue = false;
+    for (const { c, canonical } of colDefs) {
+      const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+      if (!cell || cell.v === undefined || cell.v === null || cell.v === "") {
+        continue;
+      }
+
+      let val = cell.v;
+      const isDateCol = dateCols.has(canonical);
+
+      // Clean Excel blank-formula artifacts: 0 or 12/30/1899 / 12/31/1899
+      if (isDateCol && typeof val === "number" && val <= 2) {
+        val = null;
+      } else if (cell.f && val === 0 && (nonNumericCols.has(canonical) || isDateCol)) {
+        val = null;
+      } else if (CORE_TEXT_OR_LINK_COLUMNS.has(canonical) && (val === 0 || String(val).trim() === "0")) {
+        val = null;
+      }
+
+      if (val !== null) {
+        hasAnyValue = true;
+        // Don't overwrite a populated canonical value with an empty/duplicate column
+        if (rowObj[canonical] === null || rowObj[canonical] === "") {
+          rowObj[canonical] = val;
+        }
+      }
+    }
+
+    if (hasAnyValue) {
+      rows.push(rowObj);
+    }
+  }
+
+  return { headers: orderedHeaders, rows };
+}
+
+function parseExcelBuffer(buffer, fileName) {
+  const workbook = XLSX.read(buffer, { type: "array", raw: true, cellDates: false, cellNF: true });
+  const selectedSheetName = selectWorksheetForMerge(workbook);
+  const sheet = workbook.Sheets[selectedSheetName];
+  const headerRowIdx = findHeaderRowIndex(sheet);
+
+  // First pass to collect canonical headers and detect date columns
+  const initialHeaders = [];
+  if (sheet && sheet["!ref"]) {
+    const range = XLSX.utils.decode_range(sheet["!ref"]);
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: headerRowIdx, c })];
+      if (cell && cell.v !== undefined && cell.v !== null) {
+        const canonical = resolveCanonicalHeader(cell.v);
+        if (canonical && !initialHeaders.includes(canonical)) {
+          initialHeaders.push(canonical);
+        }
+      }
+    }
+  }
+
+  const detectedDateCols = detectExcelDateColumns(sheet, initialHeaders, headerRowIdx);
+  const { headers: orderedHeaders, rows: normalizedRows } = readRowsFromSheet(
+    sheet,
+    headerRowIdx,
+    detectedDateCols
+  );
+
+  state.excelColumns = orderedHeaders;
+  state.excelDateColumns = detectedDateCols;
 
   // Filter out empty / blank School Name rows and snapshot original values for reset
   const validSchools = normalizedRows
@@ -625,10 +1140,7 @@ function parseExcelBuffer(buffer, fileName) {
     }));
 
   // Check missing columns
-  const presentCols = new Set();
-  for (const r of normalizedRows) {
-    Object.keys(r).forEach((k) => presentCols.add(k));
-  }
+  const presentCols = new Set(orderedHeaders);
   const missingCols = REQUIRED_EXCEL_COLUMNS.filter((c) => !presentCols.has(c));
 
   state.schools = validSchools;
@@ -636,7 +1148,7 @@ function parseExcelBuffer(buffer, fileName) {
 
   document.getElementById("excelFileName").textContent = fileName;
   document.getElementById("excelMeta").textContent =
-    `Sheet: "${firstSheetName}" · ${validSchools.length} school${validSchools.length === 1 ? "" : "s"} found`;
+    `Sheet: "${selectedSheetName}" · ${validSchools.length} school${validSchools.length === 1 ? "" : "s"} found`;
 
   const statusEl = document.getElementById("excelStatus");
   statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-err");
@@ -678,6 +1190,7 @@ function registerTemplateBuffer(fileName, arrayBuffer, relativePath = "", forced
     buf: arrayBuffer,
     category,
     dateCol,
+    placeholders: null,
   });
 }
 
@@ -1279,6 +1792,112 @@ function updateStudioPathBar() {
   }
 }
 
+function renderExtraEditorFieldsForActiveTemplate(analysis) {
+  const groupEl = document.getElementById("extraMergeFieldsGroup");
+  const listEl = document.getElementById("extraMergeFieldsList");
+  if (!groupEl || !listEl) return;
+
+  const extraByCol = new Map();
+  for (const item of (analysis && analysis.matched) || []) {
+    if (item.isExtra && !extraByCol.has(item.col)) {
+      extraByCol.set(item.col, item);
+    }
+  }
+
+  if (extraByCol.size === 0) {
+    groupEl.classList.add("hidden");
+    listEl.innerHTML = "";
+    return;
+  }
+
+  const htmlParts = [];
+  for (const { col, token, isDate } of extraByCol.values()) {
+    const escapedCol = escapeHtml(col);
+    const escapedToken = escapeHtml(token);
+    if (isDate) {
+      htmlParts.push(
+        `<label class="editor-field"><span>${escapedCol} <code>${escapedToken}</code></span><input type="date" data-col="${escapedCol}" data-kind="date" /></label>`
+      );
+    } else {
+      htmlParts.push(
+        `<label class="editor-field"><span>${escapedCol} <code>${escapedToken}</code></span><input type="text" data-col="${escapedCol}" placeholder="${escapedCol}" /></label>`
+      );
+    }
+  }
+
+  listEl.innerHTML = htmlParts.join("");
+  groupEl.classList.remove("hidden");
+  populateEditorInputsForActiveSchool();
+}
+
+async function updateStudioMergeFieldsBar() {
+  const barEl = document.getElementById("studioMergeFieldsBar");
+  const listEl = document.getElementById("studioMergeFieldsList");
+  const extraGroupEl = document.getElementById("extraMergeFieldsGroup");
+  const extraListEl = document.getElementById("extraMergeFieldsList");
+  if (!barEl || !listEl) return;
+
+  const tmpl = state.templates.get(state.preview.templateId);
+  if (!tmpl) {
+    barEl.classList.add("hidden");
+    listEl.innerHTML = "";
+    if (extraGroupEl) extraGroupEl.classList.add("hidden");
+    if (extraListEl) extraListEl.innerHTML = "";
+    return;
+  }
+
+  let placeholders = tmpl.placeholders;
+  if (!Array.isArray(placeholders)) {
+    try {
+      placeholders = await extractPlaceholdersFromDocx(tmpl.buf);
+      tmpl.placeholders = placeholders;
+    } catch (err) {
+      console.error("Failed to inspect template placeholders:", err);
+      placeholders = [];
+    }
+    if (state.preview.templateId !== tmpl.id) return;
+  }
+
+  barEl.classList.remove("hidden");
+
+  if (placeholders.length === 0) {
+    listEl.innerHTML =
+      `<span class="merge-bar-empty">No <code>{{...}}</code> text placeholders in this template</span>`;
+    renderExtraEditorFieldsForActiveTemplate({ matched: [], unmatched: [] });
+    return;
+  }
+
+  const hasExcel = state.schools.length > 0 || state.excelColumns.length > 0;
+  if (!hasExcel) {
+    const neutralPills = placeholders
+      .map(
+        (tok) =>
+          `<span class="merge-pill merge-pill-neutral"><code>${escapeHtml(tok)}</code></span>`
+      )
+      .join("");
+    listEl.innerHTML = `${neutralPills}<span class="merge-bar-empty">Load Excel to match</span>`;
+    renderExtraEditorFieldsForActiveTemplate({ matched: [], unmatched: [] });
+    return;
+  }
+
+  const row = state.schools[state.preview.schoolIdx] || null;
+  const analysis = analyzeTemplateMergeFields(placeholders, row, state.excelColumns);
+
+  const pills = [];
+  for (const m of analysis.matched) {
+    pills.push(
+      `<span class="merge-pill merge-pill-matched" title="Matched to Excel column: ${escapeHtml(m.col)}">✓ <code>${escapeHtml(m.token)}</code></span>`
+    );
+  }
+  for (const u of analysis.unmatched) {
+    pills.push(
+      `<span class="merge-pill merge-pill-unmatched" title="No matching Excel column found — left untouched in output">⚠ <code>${escapeHtml(u.token)}</code> (no Excel match)</span>`
+    );
+  }
+  listEl.innerHTML = pills.join("");
+  renderExtraEditorFieldsForActiveTemplate(analysis);
+}
+
 function syncLiveStudioControls({ reloadEditor = true, triggerRender = true } = {}) {
   syncSchoolDropdownOptions();
   syncTemplateDropdownOptions();
@@ -1293,6 +1912,7 @@ function syncLiveStudioControls({ reloadEditor = true, triggerRender = true } = 
     populateEditorInputsForActiveSchool();
   }
   updateStudioPathBar();
+  updateStudioMergeFieldsBar();
 
   if (triggerRender && hasTemplate) {
     renderLivePreviewNow();

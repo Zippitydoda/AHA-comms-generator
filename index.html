@@ -18,7 +18,7 @@
       </div>
       <h1>KHC Communication Merge Studio</h1>
       <p class="hero-subtitle">
-        Upload your <strong>Comms Merge.xlsx</strong> spreadsheet and Word templates (or drop the whole project folder / <code>.zip</code>) to preview, customize, and generate school communication packages &amp; secretary emails right in your browser.
+        Upload your <strong>KHC tracker spreadsheet</strong> (reads the <code>Comms</code> tab automatically, or <code>Comms Merge.xlsx</code>) and Word templates (or drop the whole project folder / <code>.zip</code>) to preview, customize, and generate school communication packages &amp; secretary emails right in your browser.
       </p>
       <div class="privacy-pill">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -42,7 +42,7 @@
           </div>
           <div class="bundle-copy">
             <h2>Quick Load: Drop your entire folder or <code>.zip</code> here</h2>
-            <p>Drop <code>KHC Communication - Templates</code> (folder or <code>.zip</code>) to load the Excel sheet, all 6 School Package templates, and all 8 Secretary Email templates at once.</p>
+            <p>Drop <code>KHC Communication - Templates</code> (folder or <code>.zip</code>) to load the Excel sheet, all 6 School Package templates, and all 9 Secretary Email templates at once.</p>
           </div>
           <div class="bundle-actions">
             <label class="btn btn-secondary">
@@ -65,7 +65,7 @@
             <span class="step-badge">Step 1</span>
             <h3>Merge Spreadsheet (<code>.xlsx</code>)</h3>
           </div>
-          <p class="card-desc">Upload <code>Comms Merge.xlsx</code> containing school names, contacts, URLs, incentives, and event dates.</p>
+          <p class="card-desc">Upload your KHC tracker workbook (uses the <code>Comms</code> tab automatically) or <code>Comms Merge.xlsx</code> containing school names, contacts, URLs, incentives, and event dates.</p>
 
           <label class="drop-area" id="excelDropLabel">
             <input type="file" id="excelInput" accept=".xlsx,.xls" hidden />
@@ -95,7 +95,7 @@
             </div>
             <button type="button" id="clearTemplatesBtn" class="link-btn hidden">Clear All</button>
           </div>
-          <p class="card-desc">Load the 6 <code>Templates/</code> package files and/or the 8 <code>Secretary Emails/</code> templates, then toggle which groups to generate.</p>
+          <p class="card-desc">Load the 6 <code>Templates/</code> package files and/or the 9 <code>Secretary Emails/</code> templates, then toggle which groups to generate.</p>
 
           <div class="template-pickers">
             <label class="drop-area compact">
@@ -147,7 +147,7 @@
                   <span>Secretary Emails</span>
                   <code class="subfolder-hint">School/Secretary Emails/</code>
                 </label>
-                <span id="secretaryCountBadge" class="count-pill">0 / 8 ready</span>
+                <span id="secretaryCountBadge" class="count-pill">0 / 9 ready</span>
               </div>
               <ul id="secretaryChecklist" class="template-checklist"></ul>
             </div>
@@ -305,6 +305,12 @@
           </div>
         </div>
 
+        <!-- Active Template Merge Fields Summary Bar -->
+        <div class="studio-merge-bar hidden" id="studioMergeFieldsBar" aria-live="polite">
+          <span class="merge-bar-label">Template Fields:</span>
+          <div id="studioMergeFieldsList" class="merge-bar-pills"></div>
+        </div>
+
         <!-- Empty State before Templates are loaded -->
         <div id="studioEmptyState" class="empty-state">
           <p>Load your <strong>Word templates (<code>.docx</code>)</strong> and <strong>Comms Merge.xlsx</strong> above to preview merged documents and edit fields in real time.</p>
@@ -411,6 +417,11 @@
                   <span>Google Drive Folder (<code>https://replace-google-folder</code>)</span>
                   <input type="url" data-col="Google Drive Folder Link" placeholder="https://drive.google.com/..." />
                 </label>
+              </div>
+
+              <div class="field-group hidden" id="extraMergeFieldsGroup">
+                <div class="field-group-title">Extra Merge Fields</div>
+                <div id="extraMergeFieldsList" class="extra-fields-list"></div>
               </div>
             </div>
           </aside>

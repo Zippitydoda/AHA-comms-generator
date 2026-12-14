@@ -1090,8 +1090,85 @@ code {
   background: #faf8f7;
   border: 1px solid var(--border);
   border-radius: 8px;
-  margin-bottom: 0.85rem;
+  margin-bottom: 0.55rem;
   font-size: 0.8rem;
+}
+
+.studio-merge-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  padding: 0.48rem 0.85rem;
+  background: #fdfcfb;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-bottom: 0.85rem;
+  font-size: 0.78rem;
+}
+
+.merge-bar-label {
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+  padding-top: 0.14rem;
+}
+
+.merge-bar-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.merge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  line-height: 1.35;
+  border: 1px solid transparent;
+}
+
+.merge-pill code {
+  font-size: 0.72rem;
+  background: transparent;
+  padding: 0;
+}
+
+.merge-pill-matched {
+  background: #ecfdf5;
+  color: #065f46;
+  border-color: #a7f3d0;
+}
+
+.merge-pill-unmatched {
+  background: var(--warn-bg);
+  color: #92400e;
+  border-color: var(--warn-border);
+}
+
+.merge-pill-neutral {
+  background: #f3f4f6;
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+
+.merge-bar-empty {
+  color: var(--text-muted);
+  font-style: italic;
+  padding-top: 0.12rem;
+}
+
+.extra-fields-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
 }
 
 .studio-path-left {
