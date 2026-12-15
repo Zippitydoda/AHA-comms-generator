@@ -1386,36 +1386,3 @@ code {
   min-height: 520px;
   overflow: auto;
 }
-
-.docx-render-stage .docx-wrapper {
-  background: #ebe7e4 !important;
-  padding: 1.25rem !important;
-}
-
-.docx-render-stage .docx-wrapper > section.docx {
-  box-shadow: 0 6px 24px rgba(28, 25, 23, 0.14) !important;
-  border-radius: 3px;
-  margin-bottom: 1.25rem !important;
-}
-
-.docx-render-stage .docx a[href] {
-  color: #1d4ed8;
-  text-decoration: underline;
-}
-
-.docx-render-stage.fit-width .docx-wrapper > section.docx {
-  width: 100% !important;
-  max-width: 816px !important;
-  min-height: auto !important;
-  padding-left: clamp(1.25rem, 5vw, 4.5rem) !important;
-  padding-right: clamp(1.25rem, 5vw, 4.5rem) !important;
-}
-
-.docx-render-stage.fit-width .docx img {
-  max-width: 100% !important;
-  height: auto !important;
-}
-
-.docx-render-stage.fit-width .docx table {
-  max-width: 100% !important;
-}

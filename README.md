@@ -117,7 +117,7 @@ Every `{{Placeholder}}` in a Word template is matched dynamically and case-insen
 ## Project Structure
 
 - `index.html` — Single-page layout with upload dropzones, template group toggles, schools table, and Live Preview Studio.
-- `js/` — Modular zero-build client-side scripts loaded in order (`formatting.js`, `excel-parser.js`, `docx-merge.js`, `pdf-export.js`, `studio-ui.js`, and `app.js`).
+- `js/` — Modular zero-build classic `<script>` pipeline loaded strictly one-way (`formatting.js` → `excel-parser.js` → `docx-merge.js` → `pdf-export.js` → `state.js` → `studio-ui.js` → `app.js`).
 - `styles.css` — Responsive UI styling, split-pane studio editor, and system font stack (zero external network requests).
 - `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5), `jszip.min.js` (v3.10.1), `docx-preview.min.js` (v0.3.3), `html2canvas.min.js` (v1.4.1), and `jspdf.umd.min.js` (v2.5.2) for full offline execution.
 - `tests/` — Automated zero-dependency Node test suite comparing input `.docx` templates directly against generated `.docx` outputs.

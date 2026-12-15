@@ -251,6 +251,53 @@ function updateGenerateButtonState() {
 
 // ---------------- Live Preview Studio & Inline Field Editor ----------------
 
+function clearGeneratedOutputs() {
+  state.generatedSchools = [];
+  state.allZipBlob = null;
+  const outputSec = document.getElementById("outputSection");
+  const folderBanner = document.getElementById("folderSaveBanner");
+  const outputList = document.getElementById("outputSchoolsList");
+  if (outputSec) outputSec.classList.add("hidden");
+  if (folderBanner) folderBanner.classList.add("hidden");
+  if (outputList) outputList.innerHTML = "";
+}
+
+function showUploadError(message, targetId = "excelStatus") {
+  const statusEl = document.getElementById(targetId);
+  if (!statusEl) return;
+  statusEl.classList.remove("hidden", "status-ok", "status-warn");
+  statusEl.classList.add("status-err");
+  statusEl.textContent = message;
+}
+
+function clearUploadStatus(targetId) {
+  const statusEl = document.getElementById(targetId);
+  if (!statusEl) return;
+  statusEl.classList.add("hidden");
+  statusEl.classList.remove("status-ok", "status-warn", "status-err");
+  statusEl.textContent = "";
+}
+
+function renderExcelLoadStatus(fileName, selectedSheetName, schoolCount, missingCols) {
+  document.getElementById("excelFileName").textContent = fileName;
+  document.getElementById("excelMeta").textContent =
+    `Sheet: "${selectedSheetName}" · ${schoolCount} school${schoolCount === 1 ? "" : "s"} found`;
+
+  const statusEl = document.getElementById("excelStatus");
+  statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-err");
+
+  if (schoolCount === 0) {
+    statusEl.classList.add("status-err");
+    statusEl.textContent = "No rows with a non-empty 'School Name' column were found.";
+  } else if (missingCols.length > 0) {
+    statusEl.classList.add("status-warn");
+    statusEl.textContent = `Loaded ${schoolCount} schools. Missing column(s): ${missingCols.join(", ")}`;
+  } else {
+    statusEl.classList.add("status-ok");
+    statusEl.textContent = `Loaded ${schoolCount} school${schoolCount === 1 ? "" : "s"} — all 14 core merge columns verified.`;
+  }
+}
+
 function revokeActivePreviewBlobs() {
   for (const url of state.preview.activeBlobUrls) {
     try {
@@ -260,20 +307,6 @@ function revokeActivePreviewBlobs() {
     }
   }
   state.preview.activeBlobUrls = [];
-}
-
-function collectBlobUrlsFromContainers(renderEl, styleEl) {
-  const urls = new Set();
-  renderEl.querySelectorAll("[src]").forEach((el) => {
-    const src = el.getAttribute("src") || "";
-    if (src.startsWith("blob:")) urls.add(src);
-  });
-  const cssText = styleEl ? styleEl.textContent || "" : "";
-  const matches = cssText.matchAll(/blob:[^)"'\s]+/g);
-  for (const m of matches) {
-    urls.add(m[0]);
-  }
-  return Array.from(urls);
 }
 
 function setSyncStatus(mode, text) {
@@ -448,7 +481,7 @@ function updateStudioPathBar() {
   dlPdfBtn.disabled = false;
 
   const row = state.schools[state.preview.schoolIdx] || null;
-  const mergeInfo = row ? buildReplacements(row) : null;
+  const mergeInfo = row ? buildReplacements(row, state.excelDateColumns) : null;
   const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
   if (state.outputFormat === "pdf") {
     pathText.textContent = spec.pdfFullRelPath;
@@ -515,20 +548,33 @@ async function updateStudioMergeFieldsBar() {
   }
 
   let placeholders = tmpl.placeholders;
-  if (!Array.isArray(placeholders)) {
+  let hyperlinkFlags = tmpl.hyperlinkFlags;
+  if (!Array.isArray(placeholders) || !hyperlinkFlags) {
     try {
-      placeholders = await extractPlaceholdersFromDocx(tmpl.buf);
-      tmpl.placeholders = placeholders;
+      const cache = await getOrCreateTemplateCache(tmpl);
+      placeholders = (cache && cache.placeholders) || [];
+      hyperlinkFlags = (cache && cache.hyperlinkFlags) || {
+        hasFriendlyUrlLink: false,
+        hasDriveFolderLink: false,
+      };
     } catch (err) {
       console.error("Failed to inspect template placeholders:", err);
-      placeholders = [];
+      placeholders = placeholders || [];
+      hyperlinkFlags = hyperlinkFlags || {
+        hasFriendlyUrlLink: false,
+        hasDriveFolderLink: false,
+      };
     }
     if (state.preview.templateId !== tmpl.id) return;
   }
 
   barEl.classList.remove("hidden");
 
-  if (placeholders.length === 0) {
+  const hasAnyLinkPlaceholder = Boolean(
+    hyperlinkFlags.hasFriendlyUrlLink || hyperlinkFlags.hasDriveFolderLink
+  );
+
+  if (placeholders.length === 0 && !hasAnyLinkPlaceholder) {
     listEl.innerHTML =
       `<span class="merge-bar-empty">No <code>{{...}}</code> text placeholders in this template</span>`;
     renderExtraEditorFieldsForActiveTemplate({ matched: [], unmatched: [] });
@@ -537,19 +583,32 @@ async function updateStudioMergeFieldsBar() {
 
   const hasExcel = state.schools.length > 0 || state.excelColumns.length > 0;
   if (!hasExcel) {
-    const neutralPills = placeholders
-      .map(
-        (tok) =>
-          `<span class="merge-pill merge-pill-neutral"><code>${escapeHtml(tok)}</code></span>`
-      )
-      .join("");
-    listEl.innerHTML = `${neutralPills}<span class="merge-bar-empty">Load Excel to match</span>`;
+    const neutralPills = placeholders.map(
+      (tok) =>
+        `<span class="merge-pill merge-pill-neutral"><code>${escapeHtml(tok)}</code></span>`
+    );
+    if (hyperlinkFlags.hasFriendlyUrlLink) {
+      neutralPills.push(
+        `<span class="merge-pill merge-pill-neutral" title="Hyperlink placeholder: https://replace-me"><code>Link: Friendly URL</code></span>`
+      );
+    }
+    if (hyperlinkFlags.hasDriveFolderLink) {
+      neutralPills.push(
+        `<span class="merge-pill merge-pill-neutral" title="Hyperlink placeholder: https://replace-google-folder"><code>Link: Drive Folder</code></span>`
+      );
+    }
+    listEl.innerHTML = `${neutralPills.join("")}<span class="merge-bar-empty">Load Excel to match</span>`;
     renderExtraEditorFieldsForActiveTemplate({ matched: [], unmatched: [] });
     return;
   }
 
   const row = state.schools[state.preview.schoolIdx] || null;
-  const analysis = analyzeTemplateMergeFields(placeholders, row, state.excelColumns);
+  const analysis = analyzeTemplateMergeFields(
+    placeholders,
+    row,
+    state.excelColumns,
+    state.excelDateColumns
+  );
 
   const pills = [];
   for (const m of analysis.matched) {
@@ -560,6 +619,22 @@ async function updateStudioMergeFieldsBar() {
   for (const u of analysis.unmatched) {
     pills.push(
       `<span class="merge-pill merge-pill-unmatched" title="No matching Excel column found — left untouched in output">⚠ <code>${escapeHtml(u.token)}</code> (no Excel match)</span>`
+    );
+  }
+  if (hyperlinkFlags.hasFriendlyUrlLink) {
+    const hasFriendly = Boolean(row && normalizeHttpUrl(row["Friendly URL"]));
+    pills.push(
+      hasFriendly
+        ? `<span class="merge-pill merge-pill-matched" title="Hyperlink https://replace-me will point to Friendly URL">✓ <code>Link: Friendly URL</code></span>`
+        : `<span class="merge-pill merge-pill-unmatched" title="Friendly URL is blank for this school — https://replace-me left unchanged">⚠ <code>Link: Friendly URL</code> (blank)</span>`
+    );
+  }
+  if (hyperlinkFlags.hasDriveFolderLink) {
+    const hasDrive = Boolean(row && normalizeHttpUrl(row["Google Drive Folder Link"]));
+    pills.push(
+      hasDrive
+        ? `<span class="merge-pill merge-pill-matched" title="Hyperlink https://replace-google-folder will point to Google Drive Folder Link">✓ <code>Link: Drive Folder</code></span>`
+        : `<span class="merge-pill merge-pill-unmatched" title="Google Drive Folder Link is blank for this school — https://replace-google-folder left unchanged">⚠ <code>Link: Drive Folder</code> (blank)</span>`
     );
   }
   listEl.innerHTML = pills.join("");
@@ -629,11 +704,27 @@ const PREVIEW_SHADOW_BASE_CSS = `
   }
 `;
 
+function ensureFallbackStageStyles() {
+  if (
+    !document.head ||
+    typeof document.head.appendChild !== "function" ||
+    (typeof document.querySelector === "function" && document.getElementById("docxFallbackBaseStyle"))
+  ) {
+    return;
+  }
+  const baseStyle = document.createElement("style");
+  baseStyle.id = "docxFallbackBaseStyle";
+  baseStyle.textContent = PREVIEW_SHADOW_BASE_CSS;
+  document.head.appendChild(baseStyle);
+}
+
 function getPreviewStageContainers() {
   const docPane = document.getElementById("studioDocPane");
+  const fontStyleEl = document.getElementById("docxFontStyleContainer");
   if (!docPane) {
     return {
       docPane: null,
+      fontStyleEl,
       styleEl: document.getElementById("docxStyleContainer"),
       renderEl: document.getElementById("docxRenderContainer"),
     };
@@ -660,13 +751,16 @@ function getPreviewStageContainers() {
     }
     return {
       docPane,
+      fontStyleEl,
       styleEl: shadow.getElementById("docxStyleContainer"),
       renderEl: shadow.getElementById("docxRenderContainer"),
     };
   }
 
+  ensureFallbackStageStyles();
   return {
     docPane,
+    fontStyleEl,
     styleEl: document.getElementById("docxStyleContainer"),
     renderEl: document.getElementById("docxRenderContainer"),
   };
@@ -674,7 +768,7 @@ function getPreviewStageContainers() {
 
 async function renderLivePreviewNow() {
   const tmpl = state.templates.get(state.preview.templateId);
-  const { docPane, styleEl, renderEl } = getPreviewStageContainers();
+  const { docPane, fontStyleEl, styleEl, renderEl } = getPreviewStageContainers();
 
   if (!tmpl || typeof window.docx === "undefined") return;
 
@@ -688,8 +782,12 @@ async function renderLivePreviewNow() {
     const row = state.schools[state.preview.schoolIdx] || null;
     let docBytes;
     if (row) {
-      const mergeInfo = buildReplacements(row);
-      docBytes = await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: true });
+      const mergeInfo = buildReplacements(row, state.excelDateColumns);
+      const cachedTemplate = await getOrCreateTemplateCache(tmpl);
+      docBytes = await generateMergedDocx(tmpl.buf, mergeInfo, {
+        previewFast: true,
+        cachedTemplate,
+      });
     } else {
       docBytes = tmpl.buf;
     }
@@ -735,10 +833,27 @@ async function renderLivePreviewNow() {
       a.setAttribute("title", `Opens: ${href}`);
     });
 
+    // Hoist @font-face rules to light DOM because browsers ignore @font-face inside Shadow DOM
+    const stagedStyleNodes = Array.from(stagingStyle.childNodes || []);
+    const fontFaceNodes = [];
+    const scopedStyleNodes = [];
+    for (const node of stagedStyleNodes) {
+      if ((node.textContent || "").includes("@font-face")) {
+        fontFaceNodes.push(node);
+      } else {
+        scopedStyleNodes.push(node);
+      }
+    }
+
     revokeActivePreviewBlobs();
-    styleEl.replaceChildren(...stagingStyle.childNodes);
+    if (fontStyleEl && typeof fontStyleEl.replaceChildren === "function") {
+      fontStyleEl.replaceChildren(...fontFaceNodes);
+      styleEl.replaceChildren(...scopedStyleNodes);
+    } else {
+      styleEl.replaceChildren(...stagedStyleNodes);
+    }
     renderEl.replaceChildren(...stagingBody.childNodes);
-    state.preview.activeBlobUrls = collectBlobUrlsFromContainers(renderEl, styleEl);
+    state.preview.activeBlobUrls = collectBlobUrlsFromContainers(renderEl, styleEl, fontStyleEl);
     state.preview.lastRenderedTemplateId = tmpl.id;
 
     docPane.scrollTop = savedScrollTop;
@@ -780,6 +895,7 @@ function handleInlineEditorInput(inputEl) {
     }
   }
 
+  clearGeneratedOutputs();
   inputEl.closest(".editor-field")?.classList.toggle("is-modified", row._modifiedCols.has(col));
   updateEditorModifiedSummary(row);
   refreshSingleSchoolTableRow(state.preview.schoolIdx);
@@ -797,6 +913,7 @@ function resetActiveSchoolOverrides() {
   }
   row._modifiedCols.clear();
 
+  clearGeneratedOutputs();
   populateEditorInputsForActiveSchool();
   refreshSingleSchoolTableRow(state.preview.schoolIdx);
   updateActiveSchoolDropdownLabel(state.preview.schoolIdx);

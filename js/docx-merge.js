@@ -6,6 +6,37 @@ const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingm
 const DOCX_TEXT_XML_RE = /^word\/(document|header\d*|footer\d*)\.xml$/i;
 const DOCX_RELS_RE = /^word\/_rels\/.*\.rels$/i;
 
+function assertNoXmlParseError(xmlDoc) {
+  if (xmlDoc && typeof xmlDoc.getElementsByTagName === "function") {
+    const errors = xmlDoc.getElementsByTagName("parsererror");
+    if (errors && errors.length > 0) {
+      throw new Error("Invalid OpenXML content in Word template.");
+    }
+  }
+}
+
+function sanitizeSymbolElements(xmlDoc) {
+  const syms = xmlDoc.getElementsByTagNameNS(W_NS, "sym");
+  for (let i = 0; i < syms.length; i++) {
+    const sym = syms[i];
+    const ch =
+      sym.getAttributeNS(W_NS, "char") ??
+      sym.getAttribute("w:char") ??
+      sym.getAttribute("char");
+    if (ch !== null && !/^[0-9a-fA-F]{1,6}$/.test(String(ch).trim())) {
+      if (typeof sym.removeAttributeNS === "function") {
+        sym.removeAttributeNS(W_NS, "char");
+      }
+      if (typeof sym.removeAttribute === "function") {
+        sym.removeAttribute("w:char");
+        sym.removeAttribute("char");
+      } else {
+        sym.setAttribute("w:char", "");
+      }
+    }
+  }
+}
+
 function serializeXmlWithProlog(xmlDoc, originalXml) {
   const prologMatch = originalXml.match(/^<\?xml[^?]*\?>\s*/);
   const serialized = new XMLSerializer().serializeToString(xmlDoc);
@@ -36,18 +67,27 @@ function getRunText(runEl) {
 
 function setRunText(xmlDoc, runEl, newText) {
   // Preserve <w:rPr> and non-text children (<w:drawing>, <w:fldChar>, page breaks, etc.);
-  // only remove text, tab, and textWrapping break children.
+  // only remove text, tab, and textWrapping break children, remembering where text belonged.
   const toRemove = [];
+  let anchorNode = null;
+  let seenTextChild = false;
+
   for (let child = runEl.firstChild; child; child = child.nextSibling) {
     if (child.nodeType !== 1) continue;
     const local = child.localName;
-    if (local === "t" || local === "cr" || local === "tab") {
+    const isRemovableTextNode =
+      local === "t" ||
+      local === "cr" ||
+      local === "tab" ||
+      (local === "br" &&
+        (!((child.getAttributeNS(W_NS, "type") || child.getAttribute("w:type"))) ||
+          (child.getAttributeNS(W_NS, "type") || child.getAttribute("w:type")) === "textWrapping"));
+
+    if (isRemovableTextNode) {
+      seenTextChild = true;
       toRemove.push(child);
-    } else if (local === "br") {
-      const typeAttr = child.getAttributeNS(W_NS, "type") || child.getAttribute("w:type");
-      if (!typeAttr || typeAttr === "textWrapping") {
-        toRemove.push(child);
-      }
+    } else if (seenTextChild && !anchorNode && local !== "rPr") {
+      anchorNode = child;
     }
   }
   for (const node of toRemove) {
@@ -56,15 +96,23 @@ function setRunText(xmlDoc, runEl, newText) {
 
   if (!newText) return;
 
+  const insertRunChild = (node) => {
+    if (anchorNode && typeof runEl.insertBefore === "function") {
+      runEl.insertBefore(node, anchorNode);
+    } else {
+      runEl.appendChild(node);
+    }
+  };
+
   const lines = newText.split("\n");
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
     if (lineIdx > 0) {
-      runEl.appendChild(xmlDoc.createElementNS(W_NS, "w:br"));
+      insertRunChild(xmlDoc.createElementNS(W_NS, "w:br"));
     }
     const tabParts = lines[lineIdx].split("\t");
     for (let tabIdx = 0; tabIdx < tabParts.length; tabIdx++) {
       if (tabIdx > 0) {
-        runEl.appendChild(xmlDoc.createElementNS(W_NS, "w:tab"));
+        insertRunChild(xmlDoc.createElementNS(W_NS, "w:tab"));
       }
       const seg = tabParts[tabIdx];
       if (seg.length > 0) {
@@ -73,7 +121,7 @@ function setRunText(xmlDoc, runEl, newText) {
           tEl.setAttributeNS(XML_NS, "xml:space", "preserve");
         }
         tEl.textContent = seg;
-        runEl.appendChild(tEl);
+        insertRunChild(tEl);
       }
     }
   }
@@ -202,6 +250,8 @@ function replaceInRuns(xmlDoc, runs, replacements, normalizedMap = null) {
 
 function replaceTextInXmlString(xmlString, textMap, normalizedMap = null) {
   const xmlDoc = new DOMParser().parseFromString(xmlString, "application/xml");
+  assertNoXmlParseError(xmlDoc);
+  sanitizeSymbolElements(xmlDoc);
   const lookup = normalizedMap || buildNormalizedLookupFromMap(textMap);
 
   forEachParagraphRunGroup(xmlDoc, (runs) => {
@@ -214,6 +264,7 @@ function replaceTextInXmlString(xmlString, textMap, normalizedMap = null) {
 function extractPlaceholdersFromXmlString(xmlString, foundSet, foundList) {
   const parser = new DOMParser();
   const xmlDoc = parser.parseFromString(xmlString, "application/xml");
+  assertNoXmlParseError(xmlDoc);
 
   forEachParagraphRunGroup(xmlDoc, (runs) => {
     if (!runs || runs.length === 0) return;
@@ -245,8 +296,10 @@ async function extractPlaceholdersFromDocx(templateBuffer) {
 function analyzeTemplateMergeFields(
   placeholders,
   row = null,
-  excelColumns = typeof state !== "undefined" ? state.excelColumns : []
+  excelColumns = [],
+  excelDateColumns = null
 ) {
+  const dateCols = excelDateColumns || (row && row._dateCols) || null;
   const matched = [];
   const unmatched = [];
   const colByNorm = Object.create(null);
@@ -280,7 +333,7 @@ function analyzeTemplateMergeFields(
         token,
         col,
         isExtra: !CORE_EDITOR_COLUMNS.has(col),
-        isDate: isDateColumn(col, row ? row[col] : null),
+        isDate: isDateColumn(col, row ? row[col] : null, dateCols),
       });
     } else {
       unmatched.push({ token });
@@ -292,6 +345,7 @@ function analyzeTemplateMergeFields(
 
 function updateHyperlinksInRelsXml(relsXmlString, friendlyUrl, driveLink) {
   const xmlDoc = new DOMParser().parseFromString(relsXmlString, "application/xml");
+  assertNoXmlParseError(xmlDoc);
 
   const rels = xmlDoc.getElementsByTagName("Relationship");
   let changed = false;
@@ -316,27 +370,71 @@ function updateHyperlinksInRelsXml(relsXmlString, friendlyUrl, driveLink) {
   return changed ? serializeXmlWithProlog(xmlDoc, relsXmlString) : relsXmlString;
 }
 
-async function prepareTemplateCache(templateBuffer) {
-  const zip = await JSZip.loadAsync(templateBuffer);
-  const xmlEntries = [];
-  const relsEntries = [];
-  const staticEntries = [];
+function inspectRelsHyperlinkPlaceholders(relsXmlString) {
+  const xmlDoc = new DOMParser().parseFromString(relsXmlString, "application/xml");
+  assertNoXmlParseError(xmlDoc);
 
-  for (const [path, entry] of Object.entries(zip.files)) {
-    if (entry.dir) {
-      staticEntries.push({ path, dir: true });
-      continue;
-    }
-    if (DOCX_TEXT_XML_RE.test(path)) {
-      xmlEntries.push({ path, xml: await entry.async("string") });
-    } else if (DOCX_RELS_RE.test(path)) {
-      relsEntries.push({ path, xml: await entry.async("string") });
-    } else {
-      staticEntries.push({ path, dir: false, data: await entry.async("uint8array") });
+  const rels = xmlDoc.getElementsByTagName("Relationship");
+  let hasFriendlyUrlLink = false;
+  let hasDriveFolderLink = false;
+
+  for (let i = 0; i < rels.length; i++) {
+    const rel = rels[i];
+    const type = rel.getAttribute("Type") || "";
+    if (!type.toLowerCase().includes("hyperlink")) continue;
+
+    const normalized = (rel.getAttribute("Target") || "").trim().replace(/\/+$/, "").toLowerCase();
+    if (normalized === "https://replace-me") {
+      hasFriendlyUrlLink = true;
+    } else if (normalized === "https://replace-google-folder") {
+      hasDriveFolderLink = true;
     }
   }
 
-  return { xmlEntries, relsEntries, staticEntries };
+  return { hasFriendlyUrlLink, hasDriveFolderLink };
+}
+
+async function prepareTemplateCache(templateBuffer) {
+  const baseZip = await JSZip.loadAsync(templateBuffer);
+  const xmlEntries = [];
+  const relsEntries = [];
+  const foundSet = new Set();
+  const placeholders = [];
+  const hyperlinkFlags = { hasFriendlyUrlLink: false, hasDriveFolderLink: false };
+
+  for (const [path, entry] of Object.entries(baseZip.files)) {
+    if (entry.dir) continue;
+    if (DOCX_TEXT_XML_RE.test(path)) {
+      const xml = await entry.async("string");
+      xmlEntries.push({ path, xml });
+      extractPlaceholdersFromXmlString(xml, foundSet, placeholders);
+    } else if (DOCX_RELS_RE.test(path)) {
+      const xml = await entry.async("string");
+      relsEntries.push({ path, xml });
+      const flags = inspectRelsHyperlinkPlaceholders(xml);
+      if (flags.hasFriendlyUrlLink) hyperlinkFlags.hasFriendlyUrlLink = true;
+      if (flags.hasDriveFolderLink) hyperlinkFlags.hasDriveFolderLink = true;
+    }
+  }
+
+  return { baseZip, xmlEntries, relsEntries, placeholders, hyperlinkFlags };
+}
+
+async function getOrCreateTemplateCache(tmpl) {
+  if (!tmpl) return null;
+  if (!tmpl.cachePromise) {
+    tmpl.cachePromise = prepareTemplateCache(tmpl.buf)
+      .then((cache) => {
+        tmpl.placeholders = cache.placeholders;
+        tmpl.hyperlinkFlags = cache.hyperlinkFlags;
+        return cache;
+      })
+      .catch((err) => {
+        tmpl.cachePromise = null;
+        throw err;
+      });
+  }
+  return tmpl.cachePromise;
 }
 
 function applyMergeToZip(zip, xmlEntries, relsEntries, mergeInfo) {
@@ -352,14 +450,11 @@ async function generateMergedDocx(templateBuffer, mergeInfo, options = {}) {
   const { previewFast = false, cachedTemplate = null } = options;
   let zip;
 
-  if (cachedTemplate) {
+  if (cachedTemplate && cachedTemplate.baseZip) {
+    // Shallow-copy ZipObjects so JSZip preserves CompressedObject streams for untouched media/fonts
     zip = new JSZip();
-    for (const item of cachedTemplate.staticEntries) {
-      if (item.dir) {
-        zip.folder(item.path);
-      } else {
-        zip.file(item.path, item.data);
-      }
+    for (const [path, zipObj] of Object.entries(cachedTemplate.baseZip.files)) {
+      zip.files[path] = zipObj;
     }
     applyMergeToZip(zip, cachedTemplate.xmlEntries, cachedTemplate.relsEntries, mergeInfo);
   } else {

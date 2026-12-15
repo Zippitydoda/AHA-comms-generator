@@ -93,6 +93,7 @@ function loadAppContext() {
     "js/excel-parser.js",
     "js/docx-merge.js",
     "js/pdf-export.js",
+    "js/state.js",
     "js/studio-ui.js",
     "js/app.js",
   ];
@@ -987,4 +988,220 @@ test("8. Phase 1–4 improvements: date fallback guard, visible Comms preference
   assert.equal(stage.renderEl.id, "docxRenderContainer");
   assert.ok(stage.renderEl.className.includes("fit-width"));
   app.document.getElementById = origGetById;
+});
+
+test("9. Critical & Required fixes: error cells, strict URLs/dates, <w:sym> XSS, @font-face hoisting, multi-school ZIP cache parity, stale output reset, and path hardening", async () => {
+  const { app, XLSX, JSZip } = loadAppContext();
+
+  // 1. SheetJS formula errors (t: "e") must not leak error codes (42 / #N/A), and placeholder URLs must clear
+  const errWs = {
+    A1: { t: "s", v: "School Name" },
+    B1: { t: "s", v: "Comms Name" },
+    C1: { t: "s", v: "Friendly URL" },
+    D1: { t: "s", v: "Kickoff Date" },
+    A2: { t: "s", v: "Cedar Elementary" },
+    B2: { t: "e", v: 42, w: "#N/A" },
+    C2: { t: "e", v: 42, w: "#N/A" },
+    D2: { t: "e", v: 23, w: "#REF!" },
+    A3: { t: "e", v: 42, w: "#N/A" }, // row whose School Name is #N/A must be skipped
+    B3: { t: "s", v: "Sam" },
+    "!ref": "A1:D3",
+  };
+  const errWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(errWb, errWs, "Comms");
+  const parsedErr = app.parseExcelWorkbook(XLSX.write(errWb, { type: "buffer", bookType: "xlsx" }));
+  assert.equal(parsedErr.normalizedRows.length, 2);
+  app.parseExcelBuffer(XLSX.write(errWb, { type: "buffer", bookType: "xlsx" }), "Errors.xlsx");
+  assert.equal(app.state.schools.length, 1);
+  assert.equal(app.state.schools[0]["School Name"], "Cedar Elementary");
+  assert.equal(app.state.schools[0]["Comms Name"], null);
+  assert.equal(app.state.schools[0]["Friendly URL"], null);
+  const cedarMerge = app.buildReplacements(app.state.schools[0]);
+  assert.equal(cedarMerge.textMap["{{CommsName}}"], "");
+  assert.equal(cedarMerge.friendlyUrl, "");
+
+  assert.equal(app.normalizeHttpUrl(42), "");
+  assert.equal(app.normalizeHttpUrl("TBD"), "");
+  assert.equal(app.normalizeHttpUrl("N/A"), "");
+  assert.equal(app.normalizeHttpUrl("Coming soon"), "");
+  assert.equal(app.normalizeHttpUrl("http://TBD"), "");
+  assert.equal(app.parseExcelDateParts("02/31/2027"), null);
+  assert.equal(app.parseExcelDateParts("13/45/2027"), null);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(app.parseExcelDateParts("02/29/2028"))),
+    { y: 2028, m: 2, d: 29 }
+  );
+
+  // 2. <w:sym> XSS neutralization in both XML merge engine and docx-preview renderSymbol, plus <parsererror> guard and intra-run order
+  const symXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r>
+        <w:sym w:font="Arial" w:char="20;&lt;img src=x onerror=alert(1)&gt;"/>
+        <w:t>Hi {{SchoolName}}</w:t>
+        <w:drawing/>
+      </w:r>
+    </w:p>
+  </w:body>
+</w:document>`;
+  const sanitizedSymXml = app.replaceTextInXmlString(symXml, { "{{SchoolName}}": "Oak" });
+  assert.ok(!sanitizedSymXml.includes("onerror="), "Expected unsafe w:char XSS payload to be stripped");
+  const drawingIdx = sanitizedSymXml.indexOf("<w:drawing");
+  const hiIdx = sanitizedSymXml.indexOf("Hi Oak");
+  assert.ok(hiIdx >= 0 && drawingIdx > hiIdx, "Expected replaced text to stay before trailing <w:drawing>");
+
+  const docxSrc = fs.readFileSync(path.join(ROOT_DIR, "vendor/docx-preview.min.js"), "utf8");
+  const symMatch = docxSrc.match(/renderSymbol\(e\)\{[\s\S]*?\}/);
+  assert.ok(symMatch && !symMatch[0].includes("innerHTML"), "docx-preview renderSymbol must not use innerHTML");
+
+  const parserErrorXml = "<root><parsererror>bad</parsererror></root>";
+  assert.throws(() => app.replaceTextInXmlString(parserErrorXml, { "{{SchoolName}}": "Oak" }), /Invalid OpenXML/);
+
+  // 3. @font-face style hoisting in renderLivePreviewNow()
+  const makeNodeContainer = (id) => ({
+    id,
+    className: "",
+    childNodes: [],
+    appendChild(n) {
+      this.childNodes.push(n);
+    },
+    replaceChildren(...nodes) {
+      this.childNodes = nodes;
+    },
+    querySelectorAll() {
+      return [];
+    },
+    get textContent() {
+      return this.childNodes.map((n) => n.textContent || "").join("\n");
+    },
+  });
+  const fakeFontContainer = makeNodeContainer("docxFontStyleContainer");
+  const fakeShadowStyle = makeNodeContainer("docxStyleContainer");
+  const fakeShadowRender = makeNodeContainer("docxRenderContainer");
+  const fakeShadowRoot = {
+    getElementById: (id) =>
+      id === "docxStyleContainer" ? fakeShadowStyle : id === "docxRenderContainer" ? fakeShadowRender : null,
+  };
+  const fakeDocPane = {
+    scrollTop: 0,
+    shadowRoot: fakeShadowRoot,
+    attachShadow: () => fakeShadowRoot,
+  };
+  const origDoc = {
+    getElementById: app.document.getElementById,
+    createElement: app.document.createElement,
+  };
+  const origDocx = app.window.docx;
+  app.document.getElementById = (id) => {
+    if (id === "studioDocPane") return fakeDocPane;
+    if (id === "docxFontStyleContainer") return fakeFontContainer;
+    return origDoc.getElementById(id);
+  };
+  app.document.createElement = (tag) => makeNodeContainer(tag);
+  app.window.docx = {
+    async renderAsync(_bytes, bodyEl, styleEl) {
+      styleEl.appendChild({ textContent: "@font-face { font-family: 'Aptos'; src: url(blob:font1); }" });
+      styleEl.appendChild({ textContent: ".docx p { color: #222; }" });
+      bodyEl.appendChild({ textContent: "Rendered Body", querySelectorAll: () => [] });
+    },
+  };
+  app.state.templates.set("school:preview.docx", {
+    id: "school:preview.docx",
+    name: "SCHOOL - Email 1 - Mth00.docx",
+    category: "school",
+    buf: fs.readFileSync(path.join(SCHOOL_TMPL_DIR, "SCHOOL - Email 1 - Mth00.docx")),
+  });
+  app.state.preview.templateId = "school:preview.docx";
+  app.state.preview.schoolIdx = -1;
+  await app.renderLivePreviewNow();
+  assert.equal(fakeFontContainer.childNodes.length, 1);
+  assert.ok(fakeFontContainer.childNodes[0].textContent.includes("@font-face"));
+  assert.equal(fakeShadowStyle.childNodes.length, 1);
+  assert.ok(!fakeShadowStyle.childNodes[0].textContent.includes("@font-face"));
+  app.document.getElementById = origDoc.getElementById;
+  app.document.createElement = origDoc.createElement;
+  app.window.docx = origDocx;
+
+  // 4. Multi-school prepareTemplateCache ZIP entry & media SHA-256 parity
+  const tmplBuf = fs.readFileSync(path.join(SCHOOL_TMPL_DIR, "SCHOOL - Email 1 - Mth00.docx"));
+  const sharedCache = await app.prepareTemplateCache(tmplBuf);
+  for (const sName of ["Oak Ridge Elementary", "Riverview High"]) {
+    const mInfo = app.buildReplacements({
+      "School Name": sName,
+      "Comms Name": "Alex",
+      "Friendly URL": `https://heart.org/${sName.toLowerCase().replace(/\s+/g, "")}`,
+      "Kickoff Date": "2027-02-04",
+      "Donations Due Date": "2027-02-25",
+      Incentives: "Keychain\nT-shirt",
+    });
+    const uncached = await app.generateMergedDocx(tmplBuf, mInfo, { previewFast: false });
+    const cached = await app.generateMergedDocx(tmplBuf, mInfo, {
+      previewFast: false,
+      cachedTemplate: sharedCache,
+    });
+    const uZip = await JSZip.loadAsync(uncached);
+    const cZip = await JSZip.loadAsync(cached);
+    assert.deepEqual(Object.keys(cZip.files).sort(), Object.keys(uZip.files).sort());
+    for (const entryPath of Object.keys(cZip.files)) {
+      if (cZip.files[entryPath].dir) continue;
+      if (/^word\/(media|fonts)\//i.test(entryPath)) {
+        assert.equal(
+          sha256(await cZip.file(entryPath).async("nodebuffer")),
+          sha256(await uZip.file(entryPath).async("nodebuffer"))
+        );
+      }
+    }
+    assert.equal(
+      await cZip.file("word/document.xml").async("string"),
+      await uZip.file("word/document.xml").async("string")
+    );
+  }
+
+  // 5. Stale Step 4 invalidation, Windows reserved names, duplicate output names, and backslash ZIP paths
+  app.state.generatedSchools = [{ schoolIdx: 0, schoolName: "Cedar Elementary", files: [] }];
+  app.state.allZipBlob = new Blob(["stale"]);
+  app.registerTemplateBuffer("Custom.docx", tmplBuf, "Custom.docx", null);
+  assert.equal(app.state.generatedSchools.length, 0);
+  assert.equal(app.state.allZipBlob, null);
+
+  app.state.schools = [
+    {
+      "School Name": "Cedar Elementary",
+      _selected: true,
+      _original: { "School Name": "Cedar Elementary" },
+      _modifiedCols: new Set(),
+    },
+  ];
+  app.state.preview.schoolIdx = 0;
+  app.state.generatedSchools = [{ schoolIdx: 0, schoolName: "Cedar Elementary", files: [] }];
+  app.state.allZipBlob = new Blob(["stale2"]);
+  app.handleInlineEditorInput({
+    getAttribute: (k) => (k === "data-col" ? "School Name" : null),
+    value: "Cedar Updated",
+    closest: () => null,
+  });
+  assert.equal(app.state.generatedSchools.length, 0);
+  assert.equal(app.state.allZipBlob, null);
+
+  assert.equal(app.sanitizeFilename("CON"), "CON_");
+  assert.equal(app.sanitizeFilename("aux.docx"), "aux_.docx");
+
+  const usedOut = new Set();
+  const dummyTmpl = { name: "SCHOOL - Extra.docx", category: "school", dateCol: null };
+  const s1 = app.resolveOutputFileSpec(dummyTmpl, null, cedarMerge, null, usedOut);
+  const s2 = app.resolveOutputFileSpec(dummyTmpl, null, cedarMerge, null, usedOut);
+  assert.equal(s1.outputName, "Cedar Elementary - Extra.docx");
+  assert.equal(s2.outputName, "Cedar Elementary - Extra (2).docx");
+
+  const winZip = new JSZip();
+  winZip.file("Secretary Emails\\2 TEMPLATE - FY27 Staff.docx", tmplBuf);
+  const winZipBuf = await winZip.generateAsync({ type: "arraybuffer" });
+  app.state.templates.clear();
+  await app.ingestZipArchive({ arrayBuffer: async () => winZipBuf }, { syncStudio: false });
+  assert.ok(app.state.templates.has("secretary:2 template - fy27 staff.docx"));
+  assert.equal(
+    app.state.templates.get("secretary:2 template - fy27 staff.docx").name,
+    "2 TEMPLATE - FY27 Staff.docx"
+  );
 });

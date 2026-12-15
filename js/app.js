@@ -1,283 +1,8 @@
-/* KHC Communication Merge Studio — Application State, Ingestion, Generation & Event Wiring */
-
-const EXPECTED_SCHOOL_TEMPLATES = [
-  { name: "SCHOOL - Email 1 - Mth00.docx", dateCol: "Save the Date", fyPattern: null },
-  { name: "SCHOOL - Email 2 - Mth00.docx", dateCol: "Kickoff Date", fyPattern: null },
-  { name: "SCHOOL - Email 3 - Mth00.docx", dateCol: "Mid Event", fyPattern: null },
-  { name: "SCHOOL - Email 4 - Mth00.docx", dateCol: "Last Chance", fyPattern: null },
-  { name: "SCHOOL - Staff Email - Mon00.docx", dateCol: "Save the Date", fyPattern: null },
-  {
-    name: "SCHOOL - FY27 Social Media.docx",
-    dateCol: null,
-    fyPattern: /^SCHOOL\s*-\s*FY\d{2}\s+Social Media\.docx$/i,
-  },
-];
-
-const EXPECTED_SECRETARY_TEMPLATES = [
-  {
-    name: "1 TEMPLATE - FY27 Communication Plan.docx",
-    dateCol: null,
-    fyPattern: /^1\s+TEMPLATE\s*-\s*FY\d{2}\s+Communication Plan\.docx$/i,
-  },
-  {
-    name: "2 TEMPLATE - FY27 Staff.docx",
-    dateCol: "Staff Email Date",
-    fyPattern: /^2\s+TEMPLATE\s*-\s*FY\d{2}\s+Staff\.docx$/i,
-  },
-  {
-    name: "3 TEMPLATE - AHA Led Kickoff Reminder.docx",
-    dateCol: "Date: AHA Led Kickoff Reminder",
-    fyPattern: /^3\s+TEMPLATE\s*-\s*(?:FY\d{2}\s+)?AHA Led Kickoff Reminder\.docx$/i,
-  },
-  {
-    name: "3 TEMPLATE - School Led Kickoff Reminder.docx",
-    dateCol: "Date: School Led Kickoff Reminder",
-    fyPattern: /^3\s+TEMPLATE\s*-\s*(?:FY\d{2}\s+)?School Led Kickoff Reminder\.docx$/i,
-  },
-  {
-    name: "4 TEMPLATE - FY27 Save the Date.docx",
-    dateCol: "Save the Date",
-    fyPattern: /^4\s+TEMPLATE\s*-\s*FY\d{2}\s+Save the Date\.docx$/i,
-  },
-  {
-    name: "5 TEMPLATE - FY27 Kickoff.docx",
-    dateCol: "Kickoff Date",
-    fyPattern: /^5\s+TEMPLATE\s*-\s*FY\d{2}\s+Kickoff\.docx$/i,
-  },
-  {
-    name: "6 TEMPLATE - FY27 Mid Event.docx",
-    dateCol: "Mid Event",
-    fyPattern: /^6\s+TEMPLATE\s*-\s*FY\d{2}\s+Mid Event\.docx$/i,
-  },
-  {
-    name: "7 TEMPLATE - FY27 Final Social Media Reminder.docx",
-    dateCol: "Final Social Media",
-    fyPattern: /^7\s+TEMPLATE\s*-\s*FY\d{2}\s+Final Social Media Reminder\.docx$/i,
-  },
-  {
-    name: "8 TEMPLATE - FY27 Last Chance.docx",
-    dateCol: "Last Chance",
-    fyPattern: /^8\s+TEMPLATE\s*-\s*FY\d{2}\s+Last Chance\.docx$/i,
-  },
-];
-
-const REQUIRED_EXCEL_COLUMNS = [
-  "School Name",
-  "Volunteer Name",
-  "Comms Name",
-  "Friendly URL",
-  "Kickoff Date",
-  "Donations Due Date",
-  "Incentives",
-  "Google Drive Folder Link",
-  "Save the Date",
-  "Save the Date Teacher Date",
-  "Mid Event",
-  "Mid Event Teacher Date",
-  "Last Chance",
-  "Last Chance Teacher Date",
-];
-
-// Application State
-const state = {
-  schools: [], // Parsed school row objects + { _selected, _original, _modifiedCols }
-  excelColumns: [], // Ordered list of column headers from uploaded Excel sheet
-  excelDateColumns: new Set(), // Column headers detected as Excel dates
-  templates: new Map(), // Map<templateId, { id, name, buf, category, dateCol, placeholders }>
-  groupToggles: {
-    school: true,
-    secretary: true,
-    extra: true,
-  },
-  outputFormat: "docx", // "docx" | "pdf" | "both"
-  isGenerating: false,
-  generatedSchools: [], // [{ schoolIdx, schoolName, folderName, files: [{ name, ext, mime, subfolder, relPath, templateId, bytes }] }]
-  allZipBlob: null,
-  preview: {
-    schoolIdx: 0,
-    templateId: "",
-    editorOpen: true,
-    fitWidth: true,
-    renderSeq: 0,
-    debounceTimer: null,
-    lastRenderedTemplateId: "",
-    activeBlobUrls: [],
-  },
-};
-
-// ---------------- Template Classification, Ordering & Output Naming ----------------
-
-function findExpectedDef(list, fileName) {
-  const lower = fileName.toLowerCase();
-  return (
-    list.find((item) => item.name.toLowerCase() === lower) ||
-    list.find((item) => item.fyPattern && item.fyPattern.test(fileName)) ||
-    null
-  );
-}
-
-function matchTemplatesAgainstExpected(loadedItems, expectedDefs) {
-  const usedIds = new Set();
-  const slots = [];
-
-  for (const exp of expectedDefs) {
-    const match = loadedItems.find(
-      (it) =>
-        !usedIds.has(it.id) &&
-        (it.name.toLowerCase() === exp.name.toLowerCase() ||
-          (exp.fyPattern && exp.fyPattern.test(it.name)))
-    );
-    if (match) {
-      usedIds.add(match.id);
-    }
-    slots.push({ expected: exp, matched: match || null });
-  }
-
-  const unmatchedLoaded = loadedItems.filter((it) => !usedIds.has(it.id));
-  return { slots, unmatchedLoaded };
-}
-
-function inferDateColumnForTemplate(fileName) {
-  const schoolMatch = findExpectedDef(EXPECTED_SCHOOL_TEMPLATES, fileName);
-  if (schoolMatch) return schoolMatch.dateCol;
-  const secMatch = findExpectedDef(EXPECTED_SECRETARY_TEMPLATES, fileName);
-  if (secMatch) return secMatch.dateCol;
-
-  if (/email\s*1/i.test(fileName) || /save\s*the\s*date/i.test(fileName) || /staff\s*email/i.test(fileName)) {
-    return "Save the Date";
-  }
-  if (/email\s*2/i.test(fileName) || /kickoff/i.test(fileName)) return "Kickoff Date";
-  if (/email\s*3/i.test(fileName) || /mid\s*event/i.test(fileName)) return "Mid Event";
-  if (/email\s*4/i.test(fileName) || /last\s*chance/i.test(fileName)) return "Last Chance";
-  return null;
-}
-
-function classifyTemplate(fileName, relativePath = "", forcedCategory = null) {
-  if (forcedCategory === "secretary" || forcedCategory === "school") {
-    return forcedCategory;
-  }
-
-  const normPath = String(relativePath || "").replace(/\\/g, "/").toLowerCase();
-  const pathSegments = normPath.split("/").slice(0, -1);
-
-  if (pathSegments.some((seg) => seg.includes("secretary"))) {
-    return "secretary";
-  }
-  if (pathSegments.some((seg) => seg === "templates")) {
-    return "school";
-  }
-
-  if (
-    findExpectedDef(EXPECTED_SECRETARY_TEMPLATES, fileName) ||
-    /^\d*\s*TEMPLATE\s*-/i.test(fileName)
-  ) {
-    return "secretary";
-  }
-
-  if (
-    findExpectedDef(EXPECTED_SCHOOL_TEMPLATES, fileName) ||
-    /^SCHOOL\s*-/i.test(fileName)
-  ) {
-    return "school";
-  }
-
-  return "extra";
-}
-
-function makeTemplateId(category, fileName) {
-  return `${category}:${fileName.toLowerCase()}`;
-}
-
-function resolveOutputFileSpec(tmpl, row, mergeInfo, folderOverride = null) {
-  const safeSchool = (mergeInfo && mergeInfo.safeSchoolName) || "Template Preview";
-  const folderName = folderOverride || safeSchool;
-
-  let outputName = tmpl.name
-    .replace(/SCHOOL/g, () => safeSchool)
-    .replace(/TEMPLATE/g, () => safeSchool);
-
-  if (tmpl.dateCol && row) {
-    const fileDate = formatDateFilename(row[tmpl.dateCol]);
-    if (fileDate) {
-      outputName = outputName.replace(/Mth00/g, fileDate).replace(/Mon00/g, fileDate);
-    }
-  }
-
-  const pdfOutputName = /\.docx$/i.test(outputName)
-    ? outputName.replace(/\.docx$/i, ".pdf")
-    : `${outputName}.pdf`;
-
-  const subfolder = tmpl.category === "secretary" ? "Secretary Emails" : "";
-  const relPathInSchool = subfolder ? `${subfolder}/${outputName}` : outputName;
-  const pdfRelPathInSchool = subfolder ? `${subfolder}/${pdfOutputName}` : pdfOutputName;
-  const fullRelPath = `${folderName}/${relPathInSchool}`;
-  const pdfFullRelPath = `${folderName}/${pdfRelPathInSchool}`;
-
-  return {
-    outputName,
-    pdfOutputName,
-    subfolder,
-    relPathInSchool,
-    pdfRelPathInSchool,
-    fullRelPath,
-    pdfFullRelPath,
-  };
-}
-
-function getOrderedTemplates({ includeDisabledGroups = false } = {}) {
-  const byCategory = {
-    school: [],
-    secretary: [],
-    extra: [],
-  };
-  for (const item of state.templates.values()) {
-    byCategory[item.category]?.push(item);
-  }
-
-  function orderAgainstExpected(loadedItems, expectedDefs) {
-    const { slots, unmatchedLoaded } = matchTemplatesAgainstExpected(loadedItems, expectedDefs);
-    return [...slots.filter((s) => s.matched).map((s) => s.matched), ...unmatchedLoaded];
-  }
-
-  const orderedSchool = orderAgainstExpected(byCategory.school, EXPECTED_SCHOOL_TEMPLATES);
-  const orderedSecretary = orderAgainstExpected(byCategory.secretary, EXPECTED_SECRETARY_TEMPLATES);
-  const orderedExtra = [...byCategory.extra].sort((a, b) => a.name.localeCompare(b.name));
-
-  const result = [];
-  if (includeDisabledGroups || state.groupToggles.school) {
-    result.push(...orderedSchool);
-  }
-  if (includeDisabledGroups || state.groupToggles.secretary) {
-    result.push(...orderedSecretary);
-  }
-  if (includeDisabledGroups || state.groupToggles.extra) {
-    result.push(...orderedExtra);
-  }
-  return result;
-}
+/* KHC Communication Merge Studio — File/ZIP Ingestion, Batch Generation & Event Wiring */
 
 // ---------------- File & Workbook Ingestion ----------------
 
-function clearGeneratedOutputs() {
-  state.generatedSchools = [];
-  state.allZipBlob = null;
-  const outputSec = document.getElementById("outputSection");
-  const folderBanner = document.getElementById("folderSaveBanner");
-  const outputList = document.getElementById("outputSchoolsList");
-  if (outputSec) outputSec.classList.add("hidden");
-  if (folderBanner) folderBanner.classList.add("hidden");
-  if (outputList) outputList.innerHTML = "";
-}
-
-function showUploadError(message) {
-  const statusEl = document.getElementById("excelStatus");
-  if (!statusEl) return;
-  statusEl.classList.remove("hidden", "status-ok", "status-warn");
-  statusEl.classList.add("status-err");
-  statusEl.textContent = message;
-}
-
-function parseExcelBuffer(buffer, fileName) {
+function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
   const { selectedSheetName, orderedHeaders, detectedDateCols, normalizedRows } =
     parseExcelWorkbook(buffer);
 
@@ -288,12 +13,21 @@ function parseExcelBuffer(buffer, fileName) {
   // Filter out empty / blank School Name rows and snapshot original values for reset
   const validSchools = normalizedRows
     .filter((r) => !isMissing(r["School Name"]) && cleanStr(r["School Name"]) !== "")
-    .map((r) => ({
-      ...r,
-      _selected: true,
-      _original: { ...r },
-      _modifiedCols: new Set(),
-    }));
+    .map((r) => {
+      const schoolRow = {
+        ...r,
+        _selected: true,
+        _original: { ...r },
+        _modifiedCols: new Set(),
+      };
+      Object.defineProperty(schoolRow, "_dateCols", {
+        value: detectedDateCols,
+        enumerable: false,
+        writable: true,
+        configurable: true,
+      });
+      return schoolRow;
+    });
 
   // Check missing columns
   const presentCols = new Set(orderedHeaders);
@@ -302,27 +36,12 @@ function parseExcelBuffer(buffer, fileName) {
   state.schools = validSchools;
   state.preview.schoolIdx = 0;
 
-  document.getElementById("excelFileName").textContent = fileName;
-  document.getElementById("excelMeta").textContent =
-    `Sheet: "${selectedSheetName}" · ${validSchools.length} school${validSchools.length === 1 ? "" : "s"} found`;
-
-  const statusEl = document.getElementById("excelStatus");
-  statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-err");
-
-  if (validSchools.length === 0) {
-    statusEl.classList.add("status-err");
-    statusEl.textContent = "No rows with a non-empty 'School Name' column were found.";
-  } else if (missingCols.length > 0) {
-    statusEl.classList.add("status-warn");
-    statusEl.textContent = `Loaded ${validSchools.length} schools. Missing column(s): ${missingCols.join(", ")}`;
-  } else {
-    statusEl.classList.add("status-ok");
-    statusEl.textContent = `Loaded ${validSchools.length} school${validSchools.length === 1 ? "" : "s"} — all 14 core merge columns verified.`;
-  }
-
+  renderExcelLoadStatus(fileName, selectedSheetName, validSchools.length, missingCols);
   renderSchoolsTable();
-  syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
-  updateGenerateButtonState();
+  if (syncStudio) {
+    syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
+    updateGenerateButtonState();
+  }
 }
 
 function shouldIgnorePath(relativePath) {
@@ -335,7 +54,18 @@ function shouldIgnorePath(relativePath) {
   );
 }
 
-function registerTemplateBuffer(fileName, arrayBuffer, relativePath = "", forcedCategory = null) {
+function isPreferredExcelFilename(lowerName) {
+  return /comms\s*merge|task[\s_-]*tracker|\bcomms\b/i.test(lowerName);
+}
+
+function registerTemplateBuffer(
+  fileName,
+  arrayBuffer,
+  relativePath = "",
+  forcedCategory = null,
+  preloadedCache = null
+) {
+  clearGeneratedOutputs();
   const category = classifyTemplate(fileName, relativePath, forcedCategory);
   const id = makeTemplateId(category, fileName);
   const dateCol = inferDateColumnForTemplate(fileName);
@@ -346,64 +76,110 @@ function registerTemplateBuffer(fileName, arrayBuffer, relativePath = "", forced
     buf: arrayBuffer,
     category,
     dateCol,
-    placeholders: null,
+    placeholders: preloadedCache ? preloadedCache.placeholders : null,
+    hyperlinkFlags: preloadedCache ? preloadedCache.hyperlinkFlags : null,
+    cachePromise: preloadedCache ? Promise.resolve(preloadedCache) : null,
   });
+}
+
+async function validateAndRegisterTemplate(
+  fileName,
+  arrayBuffer,
+  relativePath = "",
+  forcedCategory = null
+) {
+  let cache;
+  try {
+    cache = await prepareTemplateCache(arrayBuffer);
+  } catch (err) {
+    throw new Error(`"${fileName}" is not a valid Word (.docx) archive.`);
+  }
+  const hasDocumentXml = cache.xmlEntries.some(
+    (entry) => entry.path.toLowerCase() === "word/document.xml"
+  );
+  if (!hasDocumentXml) {
+    throw new Error(`"${fileName}" is missing word/document.xml.`);
+  }
+  registerTemplateBuffer(fileName, arrayBuffer, relativePath, forcedCategory, cache);
 }
 
 async function ingestFilesList(fileEntries, forcedCategory = null) {
   let excelCandidate = null;
+  let loadedDocxCount = 0;
 
   for (const { file, path } of fileEntries) {
     if (shouldIgnorePath(path)) continue;
     const lower = file.name.toLowerCase();
 
     if (lower.endsWith(".zip")) {
-      await ingestZipArchive(file);
+      await ingestZipArchive(file, { syncStudio: false });
       continue;
     }
 
     if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
-      if (!excelCandidate || lower.includes("comms merge")) {
+      if (!excelCandidate || isPreferredExcelFilename(lower)) {
         excelCandidate = file;
       }
     } else if (lower.endsWith(".docx")) {
       const buf = await file.arrayBuffer();
-      registerTemplateBuffer(file.name, buf, path, forcedCategory);
+      await validateAndRegisterTemplate(file.name, buf, path, forcedCategory);
+      loadedDocxCount++;
     }
   }
 
+  if (loadedDocxCount > 0) {
+    clearUploadStatus("templateStatus");
+  }
+
+  let reloadedExcel = false;
   if (excelCandidate) {
     const buf = await excelCandidate.arrayBuffer();
-    parseExcelBuffer(buf, excelCandidate.name);
+    parseExcelBuffer(buf, excelCandidate.name, { syncStudio: false });
+    reloadedExcel = true;
   }
 
   renderTemplateChecklists();
-  syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
+  syncLiveStudioControls({ reloadEditor: reloadedExcel, triggerRender: true });
   updateGenerateButtonState();
 }
 
-async function ingestZipArchive(zipFile) {
+async function ingestZipArchive(zipFile, { syncStudio = true } = {}) {
   const zip = await JSZip.loadAsync(await zipFile.arrayBuffer());
   let excelEntry = null;
+  let loadedDocxCount = 0;
 
-  for (const [relPath, entry] of Object.entries(zip.files)) {
+  for (const [rawRelPath, entry] of Object.entries(zip.files)) {
+    const relPath = rawRelPath.replace(/\\/g, "/");
     if (entry.dir || shouldIgnorePath(relPath)) continue;
     const baseName = relPath.split("/").pop();
     const lower = baseName.toLowerCase();
 
     if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
-      if (!excelEntry || lower.includes("comms merge")) {
+      if (!excelEntry || isPreferredExcelFilename(lower)) {
         excelEntry = { baseName, entry };
       }
     } else if (lower.endsWith(".docx")) {
       const buf = await entry.async("arraybuffer");
-      registerTemplateBuffer(baseName, buf, relPath, null);
+      await validateAndRegisterTemplate(baseName, buf, relPath, null);
+      loadedDocxCount++;
     }
   }
 
+  if (loadedDocxCount > 0) {
+    clearUploadStatus("templateStatus");
+  }
+
+  let reloadedExcel = false;
   if (excelEntry) {
     const buf = await excelEntry.entry.async("arraybuffer");
-    parseExcelBuffer(buf, excelEntry.baseName);
+    parseExcelBuffer(buf, excelEntry.baseName, { syncStudio: false });
+    reloadedExcel = true;
+  }
+
+  if (syncStudio) {
+    renderTemplateChecklists();
+    syncLiveStudioControls({ reloadEditor: reloadedExcel, triggerRender: true });
+    updateGenerateButtonState();
   }
 }
 
@@ -450,11 +226,14 @@ async function downloadCurrentPreviewDocx() {
   if (!tmpl) return;
 
   const row = state.schools[state.preview.schoolIdx] || null;
-  const mergeInfo = row ? buildReplacements(row) : null;
+  const mergeInfo = row ? buildReplacements(row, state.excelDateColumns) : null;
   const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
 
   const bytes = mergeInfo
-    ? await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: false })
+    ? await generateMergedDocx(tmpl.buf, mergeInfo, {
+        previewFast: false,
+        cachedTemplate: await getOrCreateTemplateCache(tmpl),
+      })
     : new Uint8Array(tmpl.buf);
 
   const blob = new Blob([bytes], { type: DOCX_MIME });
@@ -472,11 +251,14 @@ async function downloadCurrentPreviewPdf() {
 
   try {
     const row = state.schools[state.preview.schoolIdx] || null;
-    const mergeInfo = row ? buildReplacements(row) : null;
+    const mergeInfo = row ? buildReplacements(row, state.excelDateColumns) : null;
     const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
 
     const docxBytes = mergeInfo
-      ? await generateMergedDocx(tmpl.buf, mergeInfo, { previewFast: true })
+      ? await generateMergedDocx(tmpl.buf, mergeInfo, {
+          previewFast: true,
+          cachedTemplate: await getOrCreateTemplateCache(tmpl),
+        })
       : new Uint8Array(tmpl.buf);
 
     const pdfBytes = await generatePdfFromDocxBytes(docxBytes);
@@ -491,16 +273,7 @@ async function downloadCurrentPreviewPdf() {
   }
 }
 
-function allocateUniqueFolderName(baseFolder, usedFoldersLower) {
-  let candidate = baseFolder || "School";
-  let suffix = 2;
-  while (usedFoldersLower.has(candidate.toLowerCase())) {
-    candidate = `${baseFolder} (${suffix})`;
-    suffix++;
-  }
-  usedFoldersLower.add(candidate.toLowerCase());
-  return candidate;
-}
+// ---------------- Batch Generation & Output Actions ----------------
 
 async function runGeneration() {
   const selectedEntries = state.schools
@@ -517,6 +290,7 @@ async function runGeneration() {
   const outputSection = document.getElementById("outputSection");
   const folderBanner = document.getElementById("folderSaveBanner");
 
+  clearGeneratedOutputs();
   state.isGenerating = true;
   generateBtn.disabled = true;
   folderBanner.classList.add("hidden");
@@ -541,17 +315,17 @@ async function runGeneration() {
   }
 
   try {
-    // Pre-extract each template's ZIP entries once so batch merging avoids redundant decompression
     const templateCache = new Map();
     for (const tmpl of templates) {
-      templateCache.set(tmpl.id, await prepareTemplateCache(tmpl.buf));
+      templateCache.set(tmpl.id, await getOrCreateTemplateCache(tmpl));
     }
 
     for (const { row, schoolIdx } of selectedEntries) {
-      const mergeInfo = buildReplacements(row);
+      const mergeInfo = buildReplacements(row, state.excelDateColumns);
       const uniqueFolderName = allocateUniqueFolderName(mergeInfo.safeSchoolName, usedFoldersLower);
       const schoolFolderZip = masterZip.folder(uniqueFolderName);
       const schoolFiles = [];
+      const usedRelPathsLower = new Set();
 
       for (const tmpl of templates) {
         progressText.textContent = `Merging ${mergeInfo.schoolName} — ${tmpl.name}...`;
@@ -559,7 +333,7 @@ async function runGeneration() {
           previewFast: !includeDocx,
           cachedTemplate: templateCache.get(tmpl.id),
         });
-        const spec = resolveOutputFileSpec(tmpl, row, mergeInfo, uniqueFolderName);
+        const spec = resolveOutputFileSpec(tmpl, row, mergeInfo, uniqueFolderName, usedRelPathsLower);
         const targetZipFolder = spec.subfolder
           ? schoolFolderZip.folder(spec.subfolder)
           : schoolFolderZip;
@@ -634,7 +408,7 @@ function triggerBlobDownload(blob, filename) {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
 async function saveDirectlyToFolder() {
@@ -694,7 +468,7 @@ async function saveDirectlyToFolder() {
 
 // ---------------- Event Wiring ----------------
 
-function wireDropzone(el, onDropEntries) {
+function wireDropzone(el, onDropEntries, errorStatusId = "excelStatus") {
   ["dragenter", "dragover"].forEach((evtName) => {
     el.addEventListener(evtName, (e) => {
       e.preventDefault();
@@ -717,7 +491,7 @@ function wireDropzone(el, onDropEntries) {
       await onDropEntries(entries);
     } catch (err) {
       console.error("Drop ingestion failed:", err);
-      showUploadError(`Could not load dropped files: ${err.message || err}`);
+      showUploadError(`Could not load dropped files: ${err.message || err}`, errorStatusId);
     }
   });
 }
@@ -738,20 +512,37 @@ function mapFileListEntries(fileList, useRelativePath = true) {
   }));
 }
 
-function wireFileInput(inputId, errorContext, handler) {
+function wireFileInput(inputId, errorContext, handler, errorStatusId = "excelStatus") {
   document.getElementById(inputId).addEventListener("change", async (e) => {
     try {
       await handler(e.target.files);
     } catch (err) {
       console.error(`${errorContext} failed:`, err);
-      showUploadError(`Could not ${errorContext}: ${err.message || err}`);
+      showUploadError(`Could not ${errorContext}: ${err.message || err}`, errorStatusId);
     } finally {
       e.target.value = "";
     }
   });
 }
 
+function installRuntimeCsp() {
+  if (
+    !document.head ||
+    typeof document.head.appendChild !== "function" ||
+    (typeof document.querySelector === "function" &&
+      document.querySelector('meta[http-equiv="Content-Security-Policy"]'))
+  ) {
+    return;
+  }
+  const csp = document.createElement("meta");
+  csp.httpEquiv = "Content-Security-Policy";
+  csp.content =
+    "default-src 'none'; script-src 'none'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: blob: data:; font-src 'self' file: blob: data:; connect-src 'none'; object-src 'none'; form-action 'none';";
+  document.head.appendChild(csp);
+}
+
 function initApp() {
+  installRuntimeCsp();
   if (
     typeof window.XLSX === "undefined" ||
     typeof window.JSZip === "undefined" ||
@@ -773,24 +564,29 @@ function initApp() {
   );
   wireFileInput("zipBundleInput", "read .zip archive", async (files) => {
     const f = files && files[0];
-    if (!f) return;
-    await ingestZipArchive(f);
-    renderTemplateChecklists();
-    syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
-    updateGenerateButtonState();
+    if (f) await ingestZipArchive(f, { syncStudio: true });
   });
   wireFileInput("excelInput", "read Excel file", async (files) => {
     const f = files && files[0];
     if (f) parseExcelBuffer(await f.arrayBuffer(), f.name);
   });
-  wireFileInput("templatesInput", "load Word templates", (files) =>
-    ingestFilesList(mapFileListEntries(files, false), null)
+  wireFileInput(
+    "templatesInput",
+    "load Word templates",
+    (files) => ingestFilesList(mapFileListEntries(files, false), null),
+    "templateStatus"
   );
-  wireFileInput("templatesFolderInput", "load Templates folder", (files) =>
-    ingestFilesList(mapFileListEntries(files, true), "school")
+  wireFileInput(
+    "templatesFolderInput",
+    "load Templates folder",
+    (files) => ingestFilesList(mapFileListEntries(files, true), "school"),
+    "templateStatus"
   );
-  wireFileInput("secretaryFolderInput", "load Secretary folder", (files) =>
-    ingestFilesList(mapFileListEntries(files, true), "secretary")
+  wireFileInput(
+    "secretaryFolderInput",
+    "load Secretary folder",
+    (files) => ingestFilesList(mapFileListEntries(files, true), "secretary"),
+    "templateStatus"
   );
 
   // Template Group Checkboxes
@@ -802,6 +598,7 @@ function initApp() {
   for (const [elId, groupKey] of groupCheckboxBindings) {
     document.getElementById(elId).addEventListener("change", (e) => {
       state.groupToggles[groupKey] = e.target.checked;
+      clearGeneratedOutputs();
       renderTemplateChecklists();
       updateGenerateButtonState();
     });
@@ -828,10 +625,12 @@ function initApp() {
     state.preview.templateId = "";
     state.preview.lastRenderedTemplateId = "";
     clearGeneratedOutputs();
+    clearUploadStatus("templateStatus");
     revokeActivePreviewBlobs();
-    const { renderEl, styleEl } = getPreviewStageContainers();
+    const { renderEl, styleEl, fontStyleEl } = getPreviewStageContainers();
     if (renderEl) renderEl.replaceChildren();
     if (styleEl) styleEl.replaceChildren();
+    if (fontStyleEl) fontStyleEl.replaceChildren();
     renderTemplateChecklists();
     syncLiveStudioControls({ reloadEditor: false, triggerRender: false });
     updateGenerateButtonState();
@@ -839,8 +638,30 @@ function initApp() {
 
   // Drag-and-drop zones
   wireDropzone(document.getElementById("bundleDropzone"), (entries) => ingestFilesList(entries));
-  wireDropzone(document.getElementById("excelDropzone"), (entries) => ingestFilesList(entries));
-  wireDropzone(document.getElementById("templatesDropzone"), (entries) => ingestFilesList(entries));
+  wireDropzone(
+    document.getElementById("excelDropzone"),
+    async (entries) => {
+      const excelEntries = entries.filter((entry) => /\.(xlsx|xls)$/i.test(entry.file.name));
+      if (excelEntries.length === 0) {
+        showUploadError("Please drop an Excel (.xlsx or .xls) file here.", "excelStatus");
+        return;
+      }
+      await ingestFilesList(excelEntries);
+    },
+    "excelStatus"
+  );
+  wireDropzone(
+    document.getElementById("templatesDropzone"),
+    async (entries) => {
+      const tmplEntries = entries.filter((entry) => /\.(docx|zip)$/i.test(entry.file.name));
+      if (tmplEntries.length === 0) {
+        showUploadError("Please drop Word (.docx) templates or a .zip here.", "templateStatus");
+        return;
+      }
+      await ingestFilesList(tmplEntries);
+    },
+    "templateStatus"
+  );
 
   // School selection checkboxes & Live Preview button in Step 3
   document.getElementById("selectAllSchools").addEventListener("change", (e) => {
@@ -851,6 +672,7 @@ function initApp() {
     document.querySelectorAll(".school-row-check").forEach((cb) => {
       cb.checked = checked;
     });
+    clearGeneratedOutputs();
     syncSelectedSchoolsCount();
   });
 
@@ -859,6 +681,7 @@ function initApp() {
       const idx = Number(e.target.dataset.idx);
       if (state.schools[idx]) {
         state.schools[idx]._selected = e.target.checked;
+        clearGeneratedOutputs();
         syncSelectedSchoolsCount();
       }
     }
@@ -918,6 +741,7 @@ function initApp() {
       document.querySelectorAll("#outputFormatGroup .format-pill").forEach((btn) => {
         btn.classList.toggle("active", btn.getAttribute("data-format") === fmt);
       });
+      clearGeneratedOutputs();
       updateGenerateButtonState();
       updateStudioPathBar();
     }
@@ -952,7 +776,14 @@ function initApp() {
       const school = state.generatedSchools[sIdx];
       const fileObj = school?.files[fIdx];
       if (school && fileObj) {
-        openStudioForSchoolAndTemplate(school.schoolIdx, fileObj.templateId);
+        if (fileObj.ext === "pdf") {
+          const pdfBlob = new Blob([fileObj.bytes], { type: PDF_MIME });
+          const pdfUrl = URL.createObjectURL(pdfBlob);
+          window.open(pdfUrl, "_blank", "noopener,noreferrer");
+          setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000);
+        } else {
+          openStudioForSchoolAndTemplate(school.schoolIdx, fileObj.templateId);
+        }
       }
       return;
     }

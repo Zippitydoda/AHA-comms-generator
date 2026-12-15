@@ -74,6 +74,21 @@ class XmlNode {
     return child;
   }
 
+  insertBefore(newChild, refChild) {
+    if (!refChild) {
+      return this.appendChild(newChild);
+    }
+    const idx = this.childNodes.indexOf(refChild);
+    if (idx === -1) throw new Error("Reference node is not a child");
+    if (newChild.parentNode) {
+      newChild.parentNode.removeChild(newChild);
+    }
+    newChild.parentNode = this;
+    const insertIdx = this.childNodes.indexOf(refChild);
+    this.childNodes.splice(insertIdx, 0, newChild);
+    return newChild;
+  }
+
   removeChild(child) {
     const idx = this.childNodes.indexOf(child);
     if (idx === -1) throw new Error("Node to remove is not a child");
@@ -187,6 +202,16 @@ class XmlElement extends XmlNode {
       return;
     }
     this._attrs.push({ name: qualifiedName, localName, namespaceURI: ns, value: strVal });
+  }
+
+  removeAttribute(name) {
+    const idx = this._attrs.findIndex((a) => a.name === name);
+    if (idx !== -1) this._attrs.splice(idx, 1);
+  }
+
+  removeAttributeNS(ns, localName) {
+    const idx = this._attrs.findIndex((a) => a.namespaceURI === ns && a.localName === localName);
+    if (idx !== -1) this._attrs.splice(idx, 1);
   }
 
   getElementsByTagName(tagName) {

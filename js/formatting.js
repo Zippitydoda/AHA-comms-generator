@@ -111,11 +111,15 @@ function escapeHtml(str) {
 function normalizeHttpUrl(val) {
   if (val === 0) return "";
   const s = cleanStr(val);
-  if (!s || s === "0") return "";
-  if (/^https?:\/\//i.test(s)) return s;
+  if (!s || s === "0" || /[\s\x00-\x1f]/.test(s)) return "";
+  if (/^https?:\/\//i.test(s)) {
+    return /^https?:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[:/?#]|$)/i.test(s) ? s : "";
+  }
   // Reject non-HTTP(S) URI schemes (javascript:, data:, vbscript:, file:, etc.)
   if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return "";
-  return `https://${s.replace(/^\/+/, "")}`;
+  const stripped = s.replace(/^\/+/, "");
+  if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[:/?#]|$)/i.test(stripped)) return "";
+  return `https://${stripped}`;
 }
 
 function isSafePreviewHref(href) {
@@ -147,10 +151,19 @@ function parseExcelSerialDate(num) {
 }
 
 function isValidDateParts(parts) {
-  return Boolean(parts && parts.m >= 1 && parts.m <= 12 && parts.d >= 1 && parts.d <= 31);
+  if (!parts || parts.y <= 1900 || parts.m < 1 || parts.m > 12 || parts.d < 1) {
+    return false;
+  }
+  const maxDay = new Date(parts.y, parts.m, 0).getDate();
+  return parts.d <= maxDay;
 }
 
 function parseExcelDateParts(val) {
+  const parts = parseRawExcelDateParts(val);
+  return isValidDateParts(parts) ? parts : null;
+}
+
+function parseRawExcelDateParts(val) {
   if (isMissing(val)) return null;
 
   if (typeof val === "number") {
@@ -207,7 +220,7 @@ function parseExcelDateParts(val) {
 
 function toIsoDateInputValue(val) {
   const parts = parseExcelDateParts(val);
-  if (!isValidDateParts(parts)) return "";
+  if (!parts) return "";
   const y = String(parts.y).padStart(4, "0");
   const m = String(parts.m).padStart(2, "0");
   const d = String(parts.d).padStart(2, "0");
@@ -216,21 +229,23 @@ function toIsoDateInputValue(val) {
 
 function formatDateText(val) {
   const parts = parseExcelDateParts(val);
-  if (!isValidDateParts(parts)) return "";
+  if (!parts) return "";
   return `${MONTHS_SHORT[parts.m - 1]} ${String(parts.d).padStart(2, "0")}`;
 }
 
 function formatDateFilename(val) {
   const parts = parseExcelDateParts(val);
-  if (!isValidDateParts(parts)) return "";
+  if (!parts) return "";
   return `${MONTHS_SHORT[parts.m - 1]}${String(parts.d).padStart(2, "0")}`;
 }
 
 function sanitizeFilename(name) {
-  return String(name || "")
+  const cleaned = String(name || "")
     .replace(/[\x00-\x1f<>:"/\\|?*]/g, "")
     .replace(/[. ]+$/, "")
     .trim();
+  if (!cleaned) return "";
+  return cleaned.replace(/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?=\.|$)/i, "$1_");
 }
 
 function normalizeMergeKey(name) {
@@ -243,13 +258,33 @@ function normalizeMergeKey(name) {
 function isDateColumn(colName, val, excelDateColumns = null) {
   if (!colName) return false;
   if (CORE_DATE_COLUMNS.has(colName)) return true;
-  const dateCols =
-    excelDateColumns ||
-    (typeof state !== "undefined" && state.excelDateColumns ? state.excelDateColumns : null);
-  if (dateCols && dateCols.has(colName)) return true;
+  if (excelDateColumns && excelDateColumns.has(colName)) return true;
   if (/\bdate\b/i.test(colName)) return true;
   if (val instanceof Date && !Number.isNaN(val.getTime())) return true;
   return false;
+}
+
+function collectBlobUrlsFromContainers(...containers) {
+  const urls = new Set();
+  for (const container of containers) {
+    if (!container) continue;
+    if (typeof container.querySelectorAll === "function") {
+      container.querySelectorAll("[src], image").forEach((el) => {
+        const src =
+          el.getAttribute("src") ||
+          el.getAttribute("href") ||
+          el.getAttribute("xlink:href") ||
+          "";
+        if (src.startsWith("blob:")) urls.add(src);
+      });
+    }
+    const text = container.textContent || "";
+    const matches = text.matchAll(/blob:[^)"'\s]+/g);
+    for (const m of matches) {
+      urls.add(m[0]);
+    }
+  }
+  return Array.from(urls);
 }
 
 function formatMergeColumnValue(colName, val, excelDateColumns = null) {
@@ -279,7 +314,8 @@ function buildNormalizedLookupFromMap(textMap) {
   return map;
 }
 
-function buildReplacements(row) {
+function buildReplacements(row, excelDateColumns = null) {
+  const dateCols = excelDateColumns || (row && row._dateCols) || null;
   const schoolName = cleanStr(row["School Name"]);
   const friendlyUrl = normalizeHttpUrl(row["Friendly URL"]);
   const driveLink = normalizeHttpUrl(row["Google Drive Folder Link"]);
@@ -316,7 +352,7 @@ function buildReplacements(row) {
     if (!colName || colName.startsWith("_")) continue;
     const norm = normalizeMergeKey(colName);
     if (!norm) continue;
-    const formatted = formatMergeColumnValue(colName, rawVal);
+    const formatted = formatMergeColumnValue(colName, rawVal, dateCols);
     normalizedMap[norm] = {
       col: colName,
       value: formatted,
@@ -338,7 +374,7 @@ function buildReplacements(row) {
     if (targetCol in (row || {}) && !(aliasNorm in normalizedMap)) {
       normalizedMap[aliasNorm] = {
         col: targetCol,
-        value: formatMergeColumnValue(targetCol, row[targetCol]),
+        value: formatMergeColumnValue(targetCol, row[targetCol], dateCols),
         isIncentives: false,
       };
     }

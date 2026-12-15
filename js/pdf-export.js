@@ -178,8 +178,10 @@ async function generatePdfFromDocxBytes(docxBytes) {
       const fullPagePx = Math.round(792 / ptPerPx);
       const linkRects = collectSectionLinkRects(sec, secRect);
       const slices = computeSafePageSlices(sec, secRect, fullPagePx);
+      const effectiveScale =
+        secHeightPx * renderScale > 16384 ? Math.max(1, 16384 / secHeightPx) : renderScale;
       const fullCanvas = await window.html2canvas(sec, {
-        scale: renderScale,
+        scale: effectiveScale,
         backgroundColor: "#ffffff",
         useCORS: true,
         logging: false,
@@ -187,47 +189,54 @@ async function generatePdfFromDocxBytes(docxBytes) {
         height: secHeightPx,
         windowWidth: secWidthPx,
       });
+      const sliceCanvas = document.createElement("canvas");
 
-      for (const slice of slices) {
-        const sliceHeightPx = Math.max(1, slice.endY - slice.startY);
-        if (!isFirstPdfPage) {
-          pdf.addPage("letter", "portrait");
-        }
-        isFirstPdfPage = false;
+      try {
+        for (const slice of slices) {
+          const sliceHeightPx = Math.max(1, slice.endY - slice.startY);
+          if (!isFirstPdfPage) {
+            pdf.addPage("letter", "portrait");
+          }
+          isFirstPdfPage = false;
 
-        const sliceCanvas = document.createElement("canvas");
-        sliceCanvas.width = Math.round(secWidthPx * renderScale);
-        sliceCanvas.height = Math.round(sliceHeightPx * renderScale);
-        const ctx = sliceCanvas.getContext("2d");
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
-        ctx.drawImage(
-          fullCanvas,
-          0,
-          Math.round(slice.startY * renderScale),
-          sliceCanvas.width,
-          sliceCanvas.height,
-          0,
-          0,
-          sliceCanvas.width,
-          sliceCanvas.height
-        );
+          sliceCanvas.width = Math.round(secWidthPx * effectiveScale);
+          sliceCanvas.height = Math.round(sliceHeightPx * effectiveScale);
+          const ctx = sliceCanvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+          ctx.drawImage(
+            fullCanvas,
+            0,
+            Math.round(slice.startY * effectiveScale),
+            sliceCanvas.width,
+            sliceCanvas.height,
+            0,
+            0,
+            sliceCanvas.width,
+            sliceCanvas.height
+          );
 
-        const imgDataUrl = sliceCanvas.toDataURL("image/jpeg", 0.92);
-        const sliceHeightPt = Math.min(792 - slice.topPadPt, sliceHeightPx * ptPerPx);
-        pdf.addImage(imgDataUrl, "JPEG", 0, slice.topPadPt, 612, sliceHeightPt, undefined, "FAST");
+          const imgDataUrl = sliceCanvas.toDataURL("image/jpeg", 0.92);
+          const sliceHeightPt = Math.min(792 - slice.topPadPt, sliceHeightPx * ptPerPx);
+          pdf.addImage(imgDataUrl, "JPEG", 0, slice.topPadPt, 612, sliceHeightPt, undefined, "FAST");
 
-        // Overlay clickable PDF hyperlink annotations for links on this page slice
-        for (const lk of linkRects) {
-          const midY = lk.yPx + lk.hPx / 2;
-          if (midY >= slice.startY && midY <= slice.endY) {
-            const xPt = lk.xPx * ptPerPx;
-            const yPt = slice.topPadPt + (lk.yPx - slice.startY) * ptPerPx;
-            const wPt = lk.wPx * ptPerPx;
-            const hPt = lk.hPx * ptPerPx;
-            pdf.link(xPt, yPt, wPt, hPt, { url: lk.url });
+          // Overlay clickable PDF hyperlink annotations for links on this page slice
+          for (const lk of linkRects) {
+            const midY = lk.yPx + lk.hPx / 2;
+            if (midY >= slice.startY && midY <= slice.endY) {
+              const xPt = lk.xPx * ptPerPx;
+              const yPt = slice.topPadPt + (lk.yPx - slice.startY) * ptPerPx;
+              const wPt = lk.wPx * ptPerPx;
+              const hPt = lk.hPx * ptPerPx;
+              pdf.link(xPt, yPt, wPt, hPt, { url: lk.url });
+            }
           }
         }
+      } finally {
+        sliceCanvas.width = 0;
+        sliceCanvas.height = 0;
+        fullCanvas.width = 0;
+        fullCanvas.height = 0;
       }
     }
 
