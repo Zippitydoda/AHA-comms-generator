@@ -15,8 +15,9 @@ Upload a master **Comms Merge (`.xlsx`)** spreadsheet alongside **Word (`.docx`)
   - **School Package Templates (`Templates/`):** Saved directly in `<School Name>/`, replacing `SCHOOL` with the sanitized school name and `Mth00` / `Mon00` with compact `MMMDD` dates.
   - **Secretary Emails (`Secretary Emails/`):** Toggleable group saved into `<School Name>/Secretary Emails/`, replacing `TEMPLATE` (and `SCHOOL`) with the school name.
 - **Real-Time Document Preview & Inline Field Overrides:**
-  - Renders true Word page layouts (fonts, colors, embedded flyer/social graphics, tables, and merged hyperlinks) right in the browser using `docx-preview`.
-  - Edit any school's name, contacts, dates, incentives, or URLs in the **Inline Field Overrides** sidebar and watch the Word document update live as you type—without losing scroll position.
+  - Renders true Word page layouts (fonts, colors, embedded flyer/social graphics, tables, and merged hyperlinks) right in the browser using `docx-preview` (isolated in a Shadow DOM so document styles never leak into the app UI).
+  - Shows a **Template Fields** status bar in Live Preview listing every `{{...}}` placeholder in the active template and whether it matched an Excel column.
+  - Edit any school's name, contacts, dates, incentives, URLs, or template-specific **Extra Merge Fields** in the **Inline Field Overrides** sidebar and watch the Word document update live as you type—without losing scroll position.
   - Inline overrides carry directly into batch generation (with a one-click **Reset School** option to revert to the original Excel values).
 - **Formatting-Safe `.docx` Merge Engine:** Edits OpenXML (`word/document.xml`, headers, footers, and content controls) directly—resolving placeholders case-insensitively even when Word splits `{{Tags}}` across multiple XML text runs—while preserving character formatting and line breaks.
 - **Automatic Hyperlink Replacement:** Rewrites placeholder hyperlink targets inside Word relationship files (`word/_rels/*.rels`) so clickable links point directly to each school's KHC Friendly URL and Google Drive folder.
@@ -54,7 +55,9 @@ No build step, local server, or installation is required:
 
 ## Excel Columns & Template Placeholders
 
-The first worksheet of the uploaded `.xlsx` file is read automatically (rows with a blank `School Name` are skipped). Column headers are trimmed and mapped to Word placeholders (matched case-insensitively):
+The app automatically selects the **`Comms`** tab (or legacy **`Comms Mail Merge`** tab, falling back to the first visible sheet containing `School Name`), auto-detects the header row (even when Row 1 is a section banner), collapses multi-line headers, and cleans formula-blank `0` / `12/30/1899` artifacts. Rows with a blank `School Name` are skipped.
+
+Every `{{Placeholder}}` in a Word template is matched dynamically and case-insensitively (ignoring spaces and punctuation) against **all** columns present in the Excel sheet—including extra columns such as `Target Gift Cards` (`{{GiftCards}}` / `{{TargetGiftCards}}`) and `Grab Bags` (`{{GrabBags}}`). Core columns map as follows:
 
 | Excel Column Header | Word Text Placeholder(s) | Output Formatting |
 | :--- | :--- | :--- |
@@ -101,20 +104,21 @@ The first worksheet of the uploaded `.xlsx` file is read automatically (rows wit
 | :--- | :--- |
 | `1 TEMPLATE - FY27 Communication Plan.docx` | `Oak Elementary/Secretary Emails/1 Oak Elementary - FY27 Communication Plan.docx` |
 | `2 TEMPLATE - FY27 Staff.docx` | `Oak Elementary/Secretary Emails/2 Oak Elementary - FY27 Staff.docx` |
-| `3 TEMPLATE - FY27 Save the Date.docx` | `Oak Elementary/Secretary Emails/3 Oak Elementary - FY27 Save the Date.docx` |
-| `4 TEMPLATE - FY27 Kickoff.docx` | `Oak Elementary/Secretary Emails/4 Oak Elementary - FY27 Kickoff.docx` |
-| `5 TEMPLATE - FY27 Mid Event.docx` | `Oak Elementary/Secretary Emails/5 Oak Elementary - FY27 Mid Event.docx` |
-| `6 TEMPLATE - FY27 Last Chance.docx` | `Oak Elementary/Secretary Emails/6 Oak Elementary - FY27 Last Chance.docx` |
+| `3 TEMPLATE - AHA Led Kickoff Reminder.docx` | `Oak Elementary/Secretary Emails/3 Oak Elementary - AHA Led Kickoff Reminder.docx` |
+| `3 TEMPLATE - School Led Kickoff Reminder.docx` | `Oak Elementary/Secretary Emails/3 Oak Elementary - School Led Kickoff Reminder.docx` |
+| `4 TEMPLATE - FY27 Save the Date.docx` | `Oak Elementary/Secretary Emails/4 Oak Elementary - FY27 Save the Date.docx` |
+| `5 TEMPLATE - FY27 Kickoff.docx` | `Oak Elementary/Secretary Emails/5 Oak Elementary - FY27 Kickoff.docx` |
+| `6 TEMPLATE - FY27 Mid Event.docx` | `Oak Elementary/Secretary Emails/6 Oak Elementary - FY27 Mid Event.docx` |
 | `7 TEMPLATE - FY27 Final Social Media Reminder.docx` | `Oak Elementary/Secretary Emails/7 Oak Elementary - FY27 Final Social Media Reminder.docx` |
-| `SCHOOL - Kickoff Reminder.docx` | `Oak Elementary/Secretary Emails/Oak Elementary - Kickoff Reminder.docx` |
+| `8 TEMPLATE - FY27 Last Chance.docx` | `Oak Elementary/Secretary Emails/8 Oak Elementary - FY27 Last Chance.docx` |
 
 ---
 
 ## Project Structure
 
 - `index.html` — Single-page layout with upload dropzones, template group toggles, schools table, and Live Preview Studio.
-- `app.js` — Excel ingestion, OpenXML `.docx` merge engine, `Secretary Emails/` subfolder routing, real-time `docx-preview` rendering, inline field overrides, and ZIP / folder export.
-- `styles.css` — Responsive UI styling, split-pane studio editor, and rendered Word page styling.
+- `js/` — Modular zero-build client-side scripts loaded in order (`formatting.js`, `excel-parser.js`, `docx-merge.js`, `pdf-export.js`, `studio-ui.js`, and `app.js`).
+- `styles.css` — Responsive UI styling, split-pane studio editor, and system font stack (zero external network requests).
 - `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5), `jszip.min.js` (v3.10.1), `docx-preview.min.js` (v0.3.3), `html2canvas.min.js` (v1.4.1), and `jspdf.umd.min.js` (v2.5.2) for full offline execution.
 - `tests/` — Automated zero-dependency Node test suite comparing input `.docx` templates directly against generated `.docx` outputs.
 - `LICENSE` — Apache License 2.0.

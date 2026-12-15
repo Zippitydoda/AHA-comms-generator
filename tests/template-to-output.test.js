@@ -88,8 +88,18 @@ function loadAppContext() {
     },
   };
 
-  const appCode = fs.readFileSync(path.join(ROOT_DIR, "app.js"), "utf8");
-  vm.runInNewContext(`${appCode}\n;this.state = state;`, sandbox);
+  const jsModules = [
+    "js/formatting.js",
+    "js/excel-parser.js",
+    "js/docx-merge.js",
+    "js/pdf-export.js",
+    "js/studio-ui.js",
+    "js/app.js",
+  ];
+  const combinedAppCode = jsModules
+    .map((relPath) => fs.readFileSync(path.join(ROOT_DIR, relPath), "utf8"))
+    .join("\n;\n");
+  vm.runInNewContext(`${combinedAppCode}\n;this.state = state;`, sandbox);
   return { app: sandbox, XLSX, JSZip, docxPreview: docxCtx.docx };
 }
 
@@ -883,4 +893,98 @@ test("7. Security & correctness regressions: URL XSS rejection, OpenXML run pres
   app.parseExcelBuffer(XLSX.write(wb, { type: "buffer", bookType: "xlsx" }), "New.xlsx");
   assert.equal(app.state.generatedSchools.length, 0);
   assert.equal(app.state.allZipBlob, null);
+});
+
+test("8. Phase 1–4 improvements: date fallback guard, visible Comms preference, isGenerating lock, single-quote escape, template cache parity, and Shadow DOM isolation", async () => {
+  const { app, XLSX, JSZip } = loadAppContext();
+
+  // 1. parseExcelDateParts rejects non-date strings like "Email 1" or "TBD 1"
+  assert.equal(app.parseExcelDateParts("Email 1"), null);
+  assert.equal(app.parseExcelDateParts("TBD 1"), null);
+  assert.equal(app.formatDateText("Email 1"), "");
+  assert.equal(app.formatDateText("Jan 15, 2027"), "Jan 15");
+  assert.equal(app.formatDateFilename("2027-02-03"), "Feb03");
+
+  // 2. escapeHtml escapes single quotes as well
+  assert.equal(app.escapeHtml(`O'Brien "School" <A & B>`), "O&#39;Brien &quot;School&quot; &lt;A &amp; B&gt;");
+
+  // 3. selectWorksheetForMerge prefers a visible "Comms" sheet over a hidden "Comms" sheet
+  const visWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(visWb, XLSX.utils.aoa_to_sheet([["School Name"], ["Hidden"]]), "comms");
+  XLSX.utils.book_append_sheet(visWb, XLSX.utils.aoa_to_sheet([["School Name"], ["Visible"]]), "Comms ");
+  visWb.Workbook = { Sheets: [{ Hidden: 1 }, { Hidden: 0 }] };
+  assert.equal(app.selectWorksheetForMerge(visWb), "Comms ");
+
+  // 4. state.isGenerating keeps generateBtn disabled even when schools & templates are ready
+  const generateBtnStub = { disabled: false };
+  const generateLabelStub = { textContent: "" };
+  const origGetById = app.document.getElementById;
+  app.document.getElementById = (id) => {
+    if (id === "generateBtn") return generateBtnStub;
+    if (id === "generateBtnLabel") return generateLabelStub;
+    return origGetById(id);
+  };
+  app.state.schools = [{ "School Name": "Oak Elementary", _selected: true }];
+  app.state.templates.set("school:test.docx", {
+    id: "school:test.docx",
+    name: "SCHOOL - Email 1 - Mth00.docx",
+    category: "school",
+    buf: new Uint8Array(),
+  });
+  app.state.isGenerating = false;
+  app.updateGenerateButtonState();
+  assert.equal(generateBtnStub.disabled, false);
+  app.state.isGenerating = true;
+  app.updateGenerateButtonState();
+  assert.equal(generateBtnStub.disabled, true);
+  app.state.isGenerating = false;
+  app.document.getElementById = origGetById;
+
+  // 5. prepareTemplateCache + cachedTemplate produces identical merged XML & rels to uncached merge
+  const sampleTmplBuf = fs.readFileSync(path.join(SCHOOL_TMPL_DIR, "SCHOOL - Email 1 - Mth00.docx"));
+  const mergeInfo = app.buildReplacements({
+    "School Name": "Maple Ridge Elementary",
+    "Comms Name": "Jordan Lee",
+    "Friendly URL": "https://heart.org/mapleridge",
+    "Kickoff Date": "2027-02-03",
+    "Donations Due Date": "2027-02-24",
+    Incentives: "Extra recess\nFree dress day",
+  });
+  const uncachedBytes = await app.generateMergedDocx(sampleTmplBuf, mergeInfo, { previewFast: false });
+  const cachedTmpl = await app.prepareTemplateCache(sampleTmplBuf);
+  const cachedBytes = await app.generateMergedDocx(sampleTmplBuf, mergeInfo, {
+    previewFast: false,
+    cachedTemplate: cachedTmpl,
+  });
+  const uncachedZip = await JSZip.loadAsync(uncachedBytes);
+  const cachedZip = await JSZip.loadAsync(cachedBytes);
+  const uncachedDocXml = await uncachedZip.file("word/document.xml").async("string");
+  const cachedDocXml = await cachedZip.file("word/document.xml").async("string");
+  assert.equal(cachedDocXml, uncachedDocXml);
+  const uncachedRels = await uncachedZip.file("word/_rels/document.xml.rels").async("string");
+  const cachedRels = await cachedZip.file("word/_rels/document.xml.rels").async("string");
+  assert.equal(cachedRels, uncachedRels);
+
+  // 6. getPreviewStageContainers creates a ShadowRoot when attachShadow is available
+  const shadowChildren = [];
+  const fakeShadow = {
+    appendChild: (node) => shadowChildren.push(node),
+    getElementById: (id) => shadowChildren.find((c) => c.id === id) || null,
+  };
+  const fakeDocPane = {
+    shadowRoot: null,
+    attachShadow() {
+      this.shadowRoot = fakeShadow;
+      return fakeShadow;
+    },
+    replaceChildren() {},
+  };
+  app.document.getElementById = (id) => (id === "studioDocPane" ? fakeDocPane : origGetById(id));
+  app.document.createElement = (tag) => ({ tag, id: "", className: "", textContent: "" });
+  const stage = app.getPreviewStageContainers();
+  assert.equal(fakeDocPane.shadowRoot, fakeShadow);
+  assert.equal(stage.styleEl.id, "docxStyleContainer");
+  assert.equal(stage.renderEl.id, "docxRenderContainer");
+  assert.ok(stage.renderEl.className.includes("fit-width"));
+  app.document.getElementById = origGetById;
 });
