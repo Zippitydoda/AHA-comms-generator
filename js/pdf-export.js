@@ -76,6 +76,45 @@ function computeSafePageSlices(sec, secRect, fullPagePx) {
   return slices;
 }
 
+async function waitForImagesDecoded(container) {
+  const imgs = Array.from(container.querySelectorAll("img"));
+  await Promise.all(
+    imgs.map(async (img) => {
+      if (!img.complete) {
+        await new Promise((resolve) => {
+          img.addEventListener("load", resolve, { once: true });
+          img.addEventListener("error", resolve, { once: true });
+        });
+      }
+      if (typeof img.decode === "function") {
+        try {
+          await img.decode();
+        } catch (_) {}
+      }
+    })
+  );
+}
+
+function collectSectionLinkRects(sec, secRect) {
+  const linkRects = [];
+  sec.querySelectorAll("a[href]").forEach((a) => {
+    const url = (a.getAttribute("href") || "").trim();
+    if (!url || url.startsWith("#") || !/^(https?:\/\/|mailto:)/i.test(url)) return;
+    for (const r of Array.from(a.getClientRects())) {
+      if (r.width > 0 && r.height > 0) {
+        linkRects.push({
+          url,
+          xPx: r.left - secRect.left,
+          yPx: r.top - secRect.top,
+          wPx: r.width,
+          hPx: r.height,
+        });
+      }
+    }
+  });
+  return linkRects;
+}
+
 async function generatePdfFromDocxBytes(docxBytes) {
   if (typeof window.html2canvas === "undefined" || !window.jspdf || !window.jspdf.jsPDF) {
     throw new Error("PDF libraries (html2canvas / jsPDF) are not loaded.");
@@ -118,22 +157,7 @@ async function generatePdfFromDocxBytes(docxBytes) {
       } catch (_) {}
     }
 
-    const imgs = Array.from(bodyHost.querySelectorAll("img"));
-    await Promise.all(
-      imgs.map(async (img) => {
-        if (!img.complete) {
-          await new Promise((resolve) => {
-            img.addEventListener("load", resolve, { once: true });
-            img.addEventListener("error", resolve, { once: true });
-          });
-        }
-        if (typeof img.decode === "function") {
-          try {
-            await img.decode();
-          } catch (_) {}
-        }
-      })
-    );
+    await waitForImagesDecoded(bodyHost);
 
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({
@@ -152,25 +176,7 @@ async function generatePdfFromDocxBytes(docxBytes) {
       const secHeightPx = Math.max(1, Math.ceil(sec.scrollHeight || secRect.height || 1056));
       const ptPerPx = 612 / secWidthPx;
       const fullPagePx = Math.round(792 / ptPerPx);
-
-      // Measure hyperlink bounding boxes in section-local CSS pixels
-      const linkRects = [];
-      sec.querySelectorAll("a[href]").forEach((a) => {
-        const url = (a.getAttribute("href") || "").trim();
-        if (!url || url.startsWith("#") || !/^(https?:\/\/|mailto:)/i.test(url)) return;
-        for (const r of Array.from(a.getClientRects())) {
-          if (r.width > 0 && r.height > 0) {
-            linkRects.push({
-              url,
-              xPx: r.left - secRect.left,
-              yPx: r.top - secRect.top,
-              wPx: r.width,
-              hPx: r.height,
-            });
-          }
-        }
-      });
-
+      const linkRects = collectSectionLinkRects(sec, secRect);
       const slices = computeSafePageSlices(sec, secRect, fullPagePx);
       const fullCanvas = await window.html2canvas(sec, {
         scale: renderScale,

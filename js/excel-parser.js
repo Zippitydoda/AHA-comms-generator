@@ -63,34 +63,34 @@ function isSheetHidden(workbook, sheetIndex) {
   return Boolean(meta && meta.Hidden);
 }
 
-function selectWorksheetForMerge(workbook) {
+function findWorksheetByName(workbook, targetLower) {
   const names = workbook.SheetNames || [];
-  // 1. Prefer visible "Comms" tab (primary tracker tab), then hidden "Comms"
-  const commsVisible = names.find(
-    (n, idx) => n.trim().toLowerCase() === "comms" && !isSheetHidden(workbook, idx)
+  const matchesTarget = (name) => name.trim().toLowerCase() === targetLower;
+  return (
+    names.find((name, idx) => matchesTarget(name) && !isSheetHidden(workbook, idx)) ||
+    names.find(matchesTarget) ||
+    null
   );
-  if (commsVisible) return commsVisible;
-  const commsExact = names.find((n) => n.trim().toLowerCase() === "comms");
-  if (commsExact) return commsExact;
+}
 
-  // 2. Next prefer visible "Comms Mail Merge" (legacy standalone workbook), then hidden
-  const mergeVisible = names.find(
-    (n, idx) => n.trim().toLowerCase() === "comms mail merge" && !isSheetHidden(workbook, idx)
-  );
-  if (mergeVisible) return mergeVisible;
-  const mergeExact = names.find((n) => n.trim().toLowerCase() === "comms mail merge");
-  if (mergeExact) return mergeExact;
+function selectWorksheetForMerge(workbook) {
+  // 1. Prefer "Comms" (primary tracker tab), then "Comms Mail Merge" (legacy standalone workbook)
+  const preferred =
+    findWorksheetByName(workbook, "comms") ||
+    findWorksheetByName(workbook, "comms mail merge");
+  if (preferred) return preferred;
 
-  // 3. Otherwise pick the first visible sheet containing a "School Name" header
+  const names = workbook.SheetNames || [];
+
+  // 2. Otherwise pick the first visible sheet containing a "School Name" header
   for (let i = 0; i < names.length; i++) {
     if (isSheetHidden(workbook, i)) continue;
-    const sheet = workbook.Sheets[names[i]];
-    if (findSchoolNameHeaderRow(sheet) !== null) {
+    if (findSchoolNameHeaderRow(workbook.Sheets[names[i]]) !== null) {
       return names[i];
     }
   }
 
-  // 4. Fallback to first visible sheet, or first sheet
+  // 3. Fallback to first visible sheet, or first sheet
   const firstVisible = names.find((_, idx) => !isSheetHidden(workbook, idx));
   return firstVisible || names[0];
 }

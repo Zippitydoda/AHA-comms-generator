@@ -136,17 +136,25 @@ function formatIncentives(val) {
   return lines.join("\n");
 }
 
+function parseExcelSerialDate(num) {
+  // Reject Excel epoch/blank-formula serials (0 = 1899-12-30, 1 = 1899-12-31, 2 = 1900-01-01)
+  if (num <= 2) return null;
+  const parsed = XLSX.SSF.parse_date_code(num);
+  if (parsed && parsed.y > 1900 && parsed.m && parsed.d) {
+    return { y: parsed.y, m: parsed.m, d: parsed.d };
+  }
+  return null;
+}
+
+function isValidDateParts(parts) {
+  return Boolean(parts && parts.m >= 1 && parts.m <= 12 && parts.d >= 1 && parts.d <= 31);
+}
+
 function parseExcelDateParts(val) {
   if (isMissing(val)) return null;
 
   if (typeof val === "number") {
-    // Reject Excel epoch/blank-formula serials (0 = 1899-12-30, 1 = 1899-12-31, 2 = 1900-01-01)
-    if (val <= 2) return null;
-    const parsed = XLSX.SSF.parse_date_code(val);
-    if (parsed && parsed.y > 1900 && parsed.m && parsed.d) {
-      return { y: parsed.y, m: parsed.m, d: parsed.d };
-    }
-    return null;
+    return parseExcelSerialDate(val);
   }
 
   if (val instanceof Date && !Number.isNaN(val.getTime())) {
@@ -179,20 +187,14 @@ function parseExcelDateParts(val) {
 
   // Pure numeric Excel serial stored as string
   if (/^\d+(\.\d+)?$/.test(s)) {
-    const num = Number(s);
-    if (num <= 2) return null;
-    const parsed = XLSX.SSF.parse_date_code(num);
-    if (parsed && parsed.y > 1900 && parsed.m && parsed.d) {
-      return { y: parsed.y, m: parsed.m, d: parsed.d };
-    }
+    return parseExcelSerialDate(Number(s));
   }
 
   // Only fall back to native Date parsing when the string looks like a calendar date
   // (contains a month name or numeric date separator) so strings like "Email 1" don't parse as Jan 01.
   if (/(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d+\s*[\/\-]\s*\d+)/i.test(s)) {
     const fallback = new Date(s);
-    if (!Number.isNaN(fallback.getTime())) {
-      if (fallback.getFullYear() <= 1900) return null;
+    if (!Number.isNaN(fallback.getTime()) && fallback.getFullYear() > 1900) {
       return {
         y: fallback.getFullYear(),
         m: fallback.getMonth() + 1,
@@ -205,7 +207,7 @@ function parseExcelDateParts(val) {
 
 function toIsoDateInputValue(val) {
   const parts = parseExcelDateParts(val);
-  if (!parts || parts.m < 1 || parts.m > 12 || parts.d < 1 || parts.d > 31) return "";
+  if (!isValidDateParts(parts)) return "";
   const y = String(parts.y).padStart(4, "0");
   const m = String(parts.m).padStart(2, "0");
   const d = String(parts.d).padStart(2, "0");
@@ -214,13 +216,13 @@ function toIsoDateInputValue(val) {
 
 function formatDateText(val) {
   const parts = parseExcelDateParts(val);
-  if (!parts || parts.m < 1 || parts.m > 12 || parts.d < 1 || parts.d > 31) return "";
+  if (!isValidDateParts(parts)) return "";
   return `${MONTHS_SHORT[parts.m - 1]} ${String(parts.d).padStart(2, "0")}`;
 }
 
 function formatDateFilename(val) {
   const parts = parseExcelDateParts(val);
-  if (!parts || parts.m < 1 || parts.m > 12 || parts.d < 1 || parts.d > 31) return "";
+  if (!isValidDateParts(parts)) return "";
   return `${MONTHS_SHORT[parts.m - 1]}${String(parts.d).padStart(2, "0")}`;
 }
 

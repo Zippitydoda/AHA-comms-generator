@@ -731,6 +731,26 @@ function stepPreviewTemplate(delta) {
   syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
 }
 
+function mapFileListEntries(fileList, useRelativePath = true) {
+  return Array.from(fileList || []).map((file) => ({
+    file,
+    path: useRelativePath ? file.webkitRelativePath || file.name : file.name,
+  }));
+}
+
+function wireFileInput(inputId, errorContext, handler) {
+  document.getElementById(inputId).addEventListener("change", async (e) => {
+    try {
+      await handler(e.target.files);
+    } catch (err) {
+      console.error(`${errorContext} failed:`, err);
+      showUploadError(`Could not ${errorContext}: ${err.message || err}`);
+    } finally {
+      e.target.value = "";
+    }
+  });
+}
+
 function initApp() {
   if (
     typeof window.XLSX === "undefined" ||
@@ -747,115 +767,45 @@ function initApp() {
 
   renderTemplateChecklists();
 
-  // Quick Load inputs
-  document.getElementById("projectFolderInput").addEventListener("change", async (e) => {
-    try {
-      const files = Array.from(e.target.files || []).map((f) => ({
-        file: f,
-        path: f.webkitRelativePath || f.name,
-      }));
-      await ingestFilesList(files);
-    } catch (err) {
-      console.error("Project folder load failed:", err);
-      showUploadError(`Could not load project folder: ${err.message || err}`);
-    } finally {
-      e.target.value = "";
-    }
+  // Quick Load, Excel, and Template file/folder inputs
+  wireFileInput("projectFolderInput", "load project folder", (files) =>
+    ingestFilesList(mapFileListEntries(files, true))
+  );
+  wireFileInput("zipBundleInput", "read .zip archive", async (files) => {
+    const f = files && files[0];
+    if (!f) return;
+    await ingestZipArchive(f);
+    renderTemplateChecklists();
+    syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
+    updateGenerateButtonState();
   });
-
-  document.getElementById("zipBundleInput").addEventListener("change", async (e) => {
-    try {
-      const f = e.target.files && e.target.files[0];
-      if (f) {
-        await ingestZipArchive(f);
-        renderTemplateChecklists();
-        syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
-        updateGenerateButtonState();
-      }
-    } catch (err) {
-      console.error("ZIP bundle load failed:", err);
-      showUploadError(`Could not read .zip archive: ${err.message || err}`);
-    } finally {
-      e.target.value = "";
-    }
+  wireFileInput("excelInput", "read Excel file", async (files) => {
+    const f = files && files[0];
+    if (f) parseExcelBuffer(await f.arrayBuffer(), f.name);
   });
-
-  // Individual Excel input
-  document.getElementById("excelInput").addEventListener("change", async (e) => {
-    try {
-      const f = e.target.files && e.target.files[0];
-      if (f) {
-        parseExcelBuffer(await f.arrayBuffer(), f.name);
-      }
-    } catch (err) {
-      console.error("Excel load failed:", err);
-      showUploadError(`Could not read Excel file: ${err.message || err}`);
-    } finally {
-      e.target.value = "";
-    }
-  });
-
-  // Individual & Folder Template inputs
-  document.getElementById("templatesInput").addEventListener("change", async (e) => {
-    try {
-      const files = Array.from(e.target.files || []).map((f) => ({ file: f, path: f.name }));
-      await ingestFilesList(files, null);
-    } catch (err) {
-      console.error("Templates load failed:", err);
-      showUploadError(`Could not load Word templates: ${err.message || err}`);
-    } finally {
-      e.target.value = "";
-    }
-  });
-
-  document.getElementById("templatesFolderInput").addEventListener("change", async (e) => {
-    try {
-      const files = Array.from(e.target.files || []).map((f) => ({
-        file: f,
-        path: f.webkitRelativePath || f.name,
-      }));
-      await ingestFilesList(files, "school");
-    } catch (err) {
-      console.error("Templates folder load failed:", err);
-      showUploadError(`Could not load Templates folder: ${err.message || err}`);
-    } finally {
-      e.target.value = "";
-    }
-  });
-
-  document.getElementById("secretaryFolderInput").addEventListener("change", async (e) => {
-    try {
-      const files = Array.from(e.target.files || []).map((f) => ({
-        file: f,
-        path: f.webkitRelativePath || f.name,
-      }));
-      await ingestFilesList(files, "secretary");
-    } catch (err) {
-      console.error("Secretary folder load failed:", err);
-      showUploadError(`Could not load Secretary folder: ${err.message || err}`);
-    } finally {
-      e.target.value = "";
-    }
-  });
+  wireFileInput("templatesInput", "load Word templates", (files) =>
+    ingestFilesList(mapFileListEntries(files, false), null)
+  );
+  wireFileInput("templatesFolderInput", "load Templates folder", (files) =>
+    ingestFilesList(mapFileListEntries(files, true), "school")
+  );
+  wireFileInput("secretaryFolderInput", "load Secretary folder", (files) =>
+    ingestFilesList(mapFileListEntries(files, true), "secretary")
+  );
 
   // Template Group Checkboxes
-  document.getElementById("includeSchoolTemplates").addEventListener("change", (e) => {
-    state.groupToggles.school = e.target.checked;
-    renderTemplateChecklists();
-    updateGenerateButtonState();
-  });
-
-  document.getElementById("includeSecretaryTemplates").addEventListener("change", (e) => {
-    state.groupToggles.secretary = e.target.checked;
-    renderTemplateChecklists();
-    updateGenerateButtonState();
-  });
-
-  document.getElementById("includeExtraTemplates").addEventListener("change", (e) => {
-    state.groupToggles.extra = e.target.checked;
-    renderTemplateChecklists();
-    updateGenerateButtonState();
-  });
+  const groupCheckboxBindings = [
+    ["includeSchoolTemplates", "school"],
+    ["includeSecretaryTemplates", "secretary"],
+    ["includeExtraTemplates", "extra"],
+  ];
+  for (const [elId, groupKey] of groupCheckboxBindings) {
+    document.getElementById(elId).addEventListener("change", (e) => {
+      state.groupToggles[groupKey] = e.target.checked;
+      renderTemplateChecklists();
+      updateGenerateButtonState();
+    });
+  }
 
   // Click any loaded template chip in Step 2 to preview it immediately
   document.querySelector(".template-groups-stack").addEventListener("click", (e) => {

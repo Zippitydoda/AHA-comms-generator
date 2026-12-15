@@ -3,6 +3,17 @@
 const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const XML_NS = "http://www.w3.org/XML/1998/namespace";
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const DOCX_TEXT_XML_RE = /^word\/(document|header\d*|footer\d*)\.xml$/i;
+const DOCX_RELS_RE = /^word\/_rels\/.*\.rels$/i;
+
+function serializeXmlWithProlog(xmlDoc, originalXml) {
+  const prologMatch = originalXml.match(/^<\?xml[^?]*\?>\s*/);
+  const serialized = new XMLSerializer().serializeToString(xmlDoc);
+  if (prologMatch && !serialized.startsWith("<?xml")) {
+    return prologMatch[0] + serialized;
+  }
+  return serialized;
+}
 
 function getRunText(runEl) {
   let out = "";
@@ -190,20 +201,14 @@ function replaceInRuns(xmlDoc, runs, replacements, normalizedMap = null) {
 }
 
 function replaceTextInXmlString(xmlString, textMap, normalizedMap = null) {
-  const prologMatch = xmlString.match(/^<\?xml[^?]*\?>\s*/);
-  const parser = new DOMParser();
-  const xmlDoc = parser.parseFromString(xmlString, "application/xml");
+  const xmlDoc = new DOMParser().parseFromString(xmlString, "application/xml");
   const lookup = normalizedMap || buildNormalizedLookupFromMap(textMap);
 
   forEachParagraphRunGroup(xmlDoc, (runs) => {
     replaceInRuns(xmlDoc, runs, textMap, lookup);
   });
 
-  let serialized = new XMLSerializer().serializeToString(xmlDoc);
-  if (prologMatch && !serialized.startsWith("<?xml")) {
-    serialized = prologMatch[0] + serialized;
-  }
-  return serialized;
+  return serializeXmlWithProlog(xmlDoc, xmlString);
 }
 
 function extractPlaceholdersFromXmlString(xmlString, foundSet, foundList) {
@@ -227,9 +232,7 @@ function extractPlaceholdersFromXmlString(xmlString, foundSet, foundList) {
 
 async function extractPlaceholdersFromDocx(templateBuffer) {
   const zip = await JSZip.loadAsync(templateBuffer);
-  const xmlTargets = Object.keys(zip.files).filter((p) =>
-    /^word\/(document|header\d*|footer\d*)\.xml$/i.test(p)
-  );
+  const xmlTargets = Object.keys(zip.files).filter((p) => DOCX_TEXT_XML_RE.test(p));
   const foundSet = new Set();
   const foundList = [];
   for (const xmlPath of xmlTargets) {
@@ -288,9 +291,7 @@ function analyzeTemplateMergeFields(
 }
 
 function updateHyperlinksInRelsXml(relsXmlString, friendlyUrl, driveLink) {
-  const prologMatch = relsXmlString.match(/^<\?xml[^?]*\?>\s*/);
-  const parser = new DOMParser();
-  const xmlDoc = parser.parseFromString(relsXmlString, "application/xml");
+  const xmlDoc = new DOMParser().parseFromString(relsXmlString, "application/xml");
 
   const rels = xmlDoc.getElementsByTagName("Relationship");
   let changed = false;
@@ -312,13 +313,7 @@ function updateHyperlinksInRelsXml(relsXmlString, friendlyUrl, driveLink) {
     }
   }
 
-  if (!changed) return relsXmlString;
-
-  let serialized = new XMLSerializer().serializeToString(xmlDoc);
-  if (prologMatch && !serialized.startsWith("<?xml")) {
-    serialized = prologMatch[0] + serialized;
-  }
-  return serialized;
+  return changed ? serializeXmlWithProlog(xmlDoc, relsXmlString) : relsXmlString;
 }
 
 async function prepareTemplateCache(templateBuffer) {
@@ -332,9 +327,9 @@ async function prepareTemplateCache(templateBuffer) {
       staticEntries.push({ path, dir: true });
       continue;
     }
-    if (/^word\/(document|header\d*|footer\d*)\.xml$/i.test(path)) {
+    if (DOCX_TEXT_XML_RE.test(path)) {
       xmlEntries.push({ path, xml: await entry.async("string") });
-    } else if (/^word\/_rels\/.*\.rels$/i.test(path)) {
+    } else if (DOCX_RELS_RE.test(path)) {
       relsEntries.push({ path, xml: await entry.async("string") });
     } else {
       staticEntries.push({ path, dir: false, data: await entry.async("uint8array") });
@@ -342,6 +337,15 @@ async function prepareTemplateCache(templateBuffer) {
   }
 
   return { xmlEntries, relsEntries, staticEntries };
+}
+
+function applyMergeToZip(zip, xmlEntries, relsEntries, mergeInfo) {
+  for (const { path, xml } of xmlEntries) {
+    zip.file(path, replaceTextInXmlString(xml, mergeInfo.textMap, mergeInfo.normalizedMap));
+  }
+  for (const { path, xml } of relsEntries) {
+    zip.file(path, updateHyperlinksInRelsXml(xml, mergeInfo.friendlyUrl, mergeInfo.driveLink));
+  }
 }
 
 async function generateMergedDocx(templateBuffer, mergeInfo, options = {}) {
@@ -357,52 +361,19 @@ async function generateMergedDocx(templateBuffer, mergeInfo, options = {}) {
         zip.file(item.path, item.data);
       }
     }
-    for (const { path, xml } of cachedTemplate.xmlEntries) {
-      const updatedXml = replaceTextInXmlString(
-        xml,
-        mergeInfo.textMap,
-        mergeInfo.normalizedMap
-      );
-      zip.file(path, updatedXml);
-    }
-    for (const { path, xml } of cachedTemplate.relsEntries) {
-      const updatedRels = updateHyperlinksInRelsXml(
-        xml,
-        mergeInfo.friendlyUrl,
-        mergeInfo.driveLink
-      );
-      zip.file(path, updatedRels);
-    }
+    applyMergeToZip(zip, cachedTemplate.xmlEntries, cachedTemplate.relsEntries, mergeInfo);
   } else {
     zip = await JSZip.loadAsync(templateBuffer);
-
-    // Replace text in document.xml + any headers/footers
-    const xmlTargets = Object.keys(zip.files).filter((p) =>
-      /^word\/(document|header\d*|footer\d*)\.xml$/i.test(p)
-    );
-    for (const xmlPath of xmlTargets) {
-      const originalXml = await zip.file(xmlPath).async("string");
-      const updatedXml = replaceTextInXmlString(
-        originalXml,
-        mergeInfo.textMap,
-        mergeInfo.normalizedMap
-      );
-      zip.file(xmlPath, updatedXml);
+    const xmlEntries = [];
+    const relsEntries = [];
+    for (const path of Object.keys(zip.files)) {
+      if (DOCX_TEXT_XML_RE.test(path)) {
+        xmlEntries.push({ path, xml: await zip.file(path).async("string") });
+      } else if (DOCX_RELS_RE.test(path)) {
+        relsEntries.push({ path, xml: await zip.file(path).async("string") });
+      }
     }
-
-    // Replace hyperlinks in word/_rels/*.rels
-    const relsTargets = Object.keys(zip.files).filter((p) =>
-      /^word\/_rels\/.*\.rels$/i.test(p)
-    );
-    for (const relPath of relsTargets) {
-      const originalRels = await zip.file(relPath).async("string");
-      const updatedRels = updateHyperlinksInRelsXml(
-        originalRels,
-        mergeInfo.friendlyUrl,
-        mergeInfo.driveLink
-      );
-      zip.file(relPath, updatedRels);
-    }
+    applyMergeToZip(zip, xmlEntries, relsEntries, mergeInfo);
   }
 
   if (previewFast) {
