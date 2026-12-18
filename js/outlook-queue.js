@@ -370,9 +370,7 @@ async function rebuildOutlookQueue({ resetOverrides = false } = {}) {
   }
 
   const seq = ++state.outlookQueue.buildSeq;
-  const selectedSchools = state.schools
-    .map((row, schoolIdx) => ({ row, schoolIdx }))
-    .filter(({ row }) => row._selected);
+  const selectedSchools = getSelectedSchoolEntries();
   const selectedTemplates = getEffectiveOutlookTemplates();
 
   if (selectedSchools.length === 0 || selectedTemplates.length === 0) {
@@ -613,6 +611,19 @@ function renderOutlookQueueSection() {
     emptyEl.classList.remove("hidden");
     wrapEl.classList.add("hidden");
     tbody.innerHTML = "";
+    const emptyMsgEl = emptyEl.querySelector("p");
+    if (emptyMsgEl) {
+      if (state.schools.length === 0) {
+        emptyMsgEl.textContent =
+          "Load your KHC spreadsheet, add at least one school above, and select templates to populate the Outlook email queue.";
+      } else if (getSelectedSchoolIndices().length === 0) {
+        emptyMsgEl.textContent =
+          "Search and add at least one school in Select Schools above to populate the Outlook email queue.";
+      } else {
+        emptyMsgEl.textContent =
+          "Select at least one template above to populate the Outlook email queue.";
+      }
+    }
     updateOutlookQueueSummaryAndButtons();
     return;
   }

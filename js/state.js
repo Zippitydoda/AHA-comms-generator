@@ -159,7 +159,7 @@ const state = {
   generatedSchools: [], // [{ schoolIdx, schoolName, folderName, files: [{ name, ext, mime, subfolder, relPath, templateId, bytes }] }]
   allZipBlob: null,
   preview: {
-    schoolIdx: 0,
+    schoolIdx: -1,
     templateId: "",
     editorOpen: true,
     fitWidth: true,
@@ -167,6 +167,12 @@ const state = {
     debounceTimer: null,
     lastRenderedTemplateId: "",
     activeBlobUrls: [],
+  },
+  schoolPicker: {
+    query: "",
+    activeIndex: -1,
+    isOpen: false,
+    selectedOrder: [],
   },
   outlookQueue: {
     mode: "draft", // "draft" | "schedule"
@@ -478,4 +484,46 @@ function allocateUniqueOutputName(outputName, subfolder, usedRelPathsLower) {
     (_base, suffix) => `${stem} (${suffix})${ext}`,
     (name) => (subfolder ? `${subfolder}/${name}` : name).toLowerCase()
   );
+}
+
+function getSelectedSchoolIndices() {
+  if (!Array.isArray(state.schools) || state.schools.length === 0) return [];
+  const seen = new Set();
+  const ordered = [];
+
+  for (const idx of state.schoolPicker.selectedOrder) {
+    if (
+      Number.isInteger(idx) &&
+      idx >= 0 &&
+      idx < state.schools.length &&
+      state.schools[idx]._selected &&
+      !seen.has(idx)
+    ) {
+      seen.add(idx);
+      ordered.push(idx);
+    }
+  }
+
+  for (let i = 0; i < state.schools.length; i++) {
+    if (state.schools[i] && state.schools[i]._selected && !seen.has(i)) {
+      seen.add(i);
+      ordered.push(i);
+    }
+  }
+
+  return ordered;
+}
+
+function getSelectedSchoolEntries() {
+  return getSelectedSchoolIndices().map((schoolIdx) => ({
+    row: state.schools[schoolIdx],
+    schoolIdx,
+  }));
+}
+
+function getActivePreviewSchool() {
+  const idx = state.preview.schoolIdx;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= state.schools.length) return null;
+  const row = state.schools[idx];
+  return row && row._selected ? row : null;
 }

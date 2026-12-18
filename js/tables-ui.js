@@ -210,9 +210,6 @@ function buildSchoolRowHtml(row, idx) {
 
   return `
     <tr data-school-row="${idx}" class="${isPreviewing ? "is-previewing-row" : ""}">
-      <td class="col-check">
-        <input type="checkbox" class="school-row-check" data-idx="${idx}" ${row._selected ? "checked" : ""} aria-label="Select ${escapeHtml(schoolName)}" />
-      </td>
       <td>
         <div class="school-title-wrap">
           <span class="school-title">${escapeHtml(schoolName || "Unnamed School")}</span>
@@ -227,9 +224,14 @@ function buildSchoolRowHtml(row, idx) {
       </td>
       <td>${buildIncentivesAndLinksCellHtml(row)}</td>
       <td>
-        <button type="button" class="btn btn-ghost btn-sm open-school-preview-btn" data-idx="${idx}">
-          Live Preview
-        </button>
+        <div class="school-row-actions">
+          <button type="button" class="btn btn-ghost btn-sm open-school-preview-btn" data-idx="${idx}">
+            Live Preview
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm remove-school-row-btn" data-idx="${idx}" title="Remove ${escapeHtml(schoolName)} from batch">
+            Remove
+          </button>
+        </div>
       </td>
     </tr>
   `;
@@ -239,16 +241,24 @@ function renderSchoolsTable() {
   const emptyEl = document.getElementById("emptyPreviewState");
   const wrapEl = document.getElementById("schoolsTableWrap");
   const tbody = document.getElementById("schoolsTableBody");
+  const selectedEntries = getSelectedSchoolEntries();
 
-  if (state.schools.length === 0) {
+  if (selectedEntries.length === 0) {
     emptyEl.classList.remove("hidden");
     wrapEl.classList.add("hidden");
+    tbody.innerHTML = "";
+    if (state.schools.length > 0) {
+      emptyEl.innerHTML = `<p>Loaded <strong>${state.schools.length}</strong> school${state.schools.length === 1 ? "" : "s"}. Use the <strong>Search &amp; Add Schools to Batch</strong> bar above to pick the school(s) you want to work on.</p>`;
+    } else {
+      emptyEl.innerHTML = `<p>Upload your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> above, then search and add schools to preview schedules and generate files.</p>`;
+    }
+    syncSelectedSchoolsCount();
     return;
   }
 
   emptyEl.classList.add("hidden");
   wrapEl.classList.remove("hidden");
-  tbody.innerHTML = state.schools.map((row, idx) => buildSchoolRowHtml(row, idx)).join("");
+  tbody.innerHTML = selectedEntries.map(({ row, schoolIdx }) => buildSchoolRowHtml(row, schoolIdx)).join("");
   syncSelectedSchoolsCount();
 }
 
@@ -269,16 +279,21 @@ function updatePreviewingRowHighlight() {
 }
 
 function syncSelectedSchoolsCount() {
-  const selected = state.schools.filter((s) => s._selected).length;
-  document.getElementById("selectedSchoolsCount").textContent = String(selected);
-  const allCheck = document.getElementById("selectAllSchools");
-  allCheck.checked = state.schools.length > 0 && selected === state.schools.length;
-  allCheck.indeterminate = selected > 0 && selected < state.schools.length;
+  const selected = getSelectedSchoolIndices().length;
+  const countEl = document.getElementById("selectedSchoolsCount");
+  const unitEl = document.getElementById("selectedSchoolsUnit");
+  const hintEl = document.getElementById("selectedSchoolsTotalHint");
+  if (countEl) countEl.textContent = String(selected);
+  if (unitEl) unitEl.textContent = selected === 1 ? "school" : "schools";
+  if (hintEl) {
+    hintEl.textContent =
+      state.schools.length > 0 ? ` (of ${state.schools.length} loaded)` : "";
+  }
   updateGenerateButtonState();
 }
 
 function updateGenerateButtonState() {
-  const selectedCount = state.schools.filter((s) => s._selected).length;
+  const selectedCount = getSelectedSchoolIndices().length;
   const enabledTemplatesCount = getOrderedTemplates({ includeDisabledGroups: false }).length;
   const btn = document.getElementById("generateBtn");
   const label = document.getElementById("generateBtnLabel");

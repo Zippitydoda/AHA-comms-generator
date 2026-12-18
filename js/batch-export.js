@@ -4,7 +4,7 @@ async function downloadCurrentPreviewDocx() {
   const tmpl = state.templates.get(state.preview.templateId);
   if (!tmpl) return;
 
-  const row = state.schools[state.preview.schoolIdx] || null;
+  const row = getActivePreviewSchool();
   const mergeInfo = row ? buildReplacements(row, state.excelDateColumns) : null;
   const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
 
@@ -28,8 +28,10 @@ async function downloadCurrentPreviewPdf() {
   pdfLabel.textContent = "Building PDF...";
 
   try {
-    const row = state.schools[state.preview.schoolIdx] || null;
-    const mergeInfo = row ? buildReplacements(row, state.excelDateColumns) : null;
+    const row = getActivePreviewSchool();
+    const mergeInfo = row
+      ? buildReplacements(row, state.excelDateColumns)
+      : null;
     const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
 
     const docxBytes = mergeInfo
@@ -40,8 +42,13 @@ async function downloadCurrentPreviewPdf() {
       : new Uint8Array(tmpl.buf);
 
     const stripEmailHeaderBlock = isSchoolEmailPdfHeaderStripTarget(tmpl);
-    const pdfBytes = await generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock });
-    triggerBlobDownload(new Blob([pdfBytes], { type: PDF_MIME }), spec.pdfOutputName);
+    const pdfBytes = await generatePdfFromDocxBytes(docxBytes, {
+      stripEmailHeaderBlock,
+    });
+    triggerBlobDownload(
+      new Blob([pdfBytes], { type: PDF_MIME }),
+      spec.pdfOutputName,
+    );
   } catch (err) {
     console.error("PDF export failed:", err);
     setSyncStatus("error", `PDF export error: ${err.message || err}`);
@@ -63,7 +70,10 @@ async function generateSchoolPackageFiles({
   onStepProgress,
 }) {
   const mergeInfo = buildReplacements(row, state.excelDateColumns);
-  const uniqueFolderName = allocateUniqueFolderName(mergeInfo.safeSchoolName, usedFoldersLower);
+  const uniqueFolderName = allocateUniqueFolderName(
+    mergeInfo.safeSchoolName,
+    usedFoldersLower,
+  );
   const schoolFolderZip = masterZip.folder(uniqueFolderName);
   const schoolFiles = [];
   const usedRelPathsLower = new Set();
@@ -74,7 +84,13 @@ async function generateSchoolPackageFiles({
       previewFast: !includeDocx,
       cachedTemplate: templateCache.get(tmpl.id),
     });
-    const spec = resolveOutputFileSpec(tmpl, row, mergeInfo, uniqueFolderName, usedRelPathsLower);
+    const spec = resolveOutputFileSpec(
+      tmpl,
+      row,
+      mergeInfo,
+      uniqueFolderName,
+      usedRelPathsLower,
+    );
     const targetZipFolder = spec.subfolder
       ? schoolFolderZip.folder(spec.subfolder)
       : schoolFolderZip;
@@ -94,9 +110,14 @@ async function generateSchoolPackageFiles({
     }
 
     if (includePdf) {
-      onStepProgress(`Rendering PDF ${mergeInfo.schoolName} — ${spec.pdfOutputName}...`, false);
+      onStepProgress(
+        `Rendering PDF ${mergeInfo.schoolName} — ${spec.pdfOutputName}...`,
+        false,
+      );
       const stripEmailHeaderBlock = isSchoolEmailPdfHeaderStripTarget(tmpl);
-      const pdfBytes = await generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock });
+      const pdfBytes = await generatePdfFromDocxBytes(docxBytes, {
+        stripEmailHeaderBlock,
+      });
       targetZipFolder.file(spec.pdfOutputName, pdfBytes);
       schoolFiles.push({
         name: spec.pdfOutputName,
@@ -120,9 +141,7 @@ async function generateSchoolPackageFiles({
 }
 
 async function runGeneration() {
-  const selectedEntries = state.schools
-    .map((row, schoolIdx) => ({ row, schoolIdx }))
-    .filter(({ row }) => row._selected);
+  const selectedEntries = getSelectedSchoolEntries();
   const templates = getOrderedTemplates({ includeDisabledGroups: false });
   if (selectedEntries.length === 0 || templates.length === 0) return;
 
@@ -141,10 +160,14 @@ async function runGeneration() {
   progressWrap.classList.remove("hidden");
   progressFill.style.width = "0%";
 
-  const includeDocx = state.outputFormat === "docx" || state.outputFormat === "both";
-  const includePdf = state.outputFormat === "pdf" || state.outputFormat === "both";
+  const includeDocx =
+    state.outputFormat === "docx" || state.outputFormat === "both";
+  const includePdf =
+    state.outputFormat === "pdf" || state.outputFormat === "both";
   const totalTasks =
-    selectedEntries.length * templates.length * ((includeDocx ? 1 : 0) + (includePdf ? 1 : 0));
+    selectedEntries.length *
+    templates.length *
+    ((includeDocx ? 1 : 0) + (includePdf ? 1 : 0));
   let completed = 0;
 
   function onStepProgress(statusLabel, didAdvance) {
@@ -223,14 +246,19 @@ async function saveDirectlyToFolder() {
   const banner = document.getElementById("folderSaveBanner");
 
   try {
-    const rootDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+    const rootDirHandle = await window.showDirectoryPicker({
+      mode: "readwrite",
+    });
     let writtenCount = 0;
     const skipped = [];
 
     for (const school of state.generatedSchools) {
-      const schoolDirHandle = await rootDirHandle.getDirectoryHandle(school.folderName, {
-        create: true,
-      });
+      const schoolDirHandle = await rootDirHandle.getDirectoryHandle(
+        school.folderName,
+        {
+          create: true,
+        },
+      );
       const subDirCache = new Map();
 
       for (const f of school.files) {
@@ -238,9 +266,12 @@ async function saveDirectlyToFolder() {
           let targetDirHandle = schoolDirHandle;
           if (f.subfolder) {
             if (!subDirCache.has(f.subfolder)) {
-              const subHandle = await schoolDirHandle.getDirectoryHandle(f.subfolder, {
-                create: true,
-              });
+              const subHandle = await schoolDirHandle.getDirectoryHandle(
+                f.subfolder,
+                {
+                  create: true,
+                },
+              );
               subDirCache.set(f.subfolder, subHandle);
             }
             targetDirHandle = subDirCache.get(f.subfolder);

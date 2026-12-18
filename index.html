@@ -183,6 +183,46 @@
         </div>
       </section>
 
+      <!-- School Autocomplete Picker (Batch Builder) -->
+      <section class="card school-picker-section" id="schoolPickerSection">
+        <div class="section-top school-picker-top">
+          <div>
+            <div class="card-header">
+              <span class="step-badge picker-badge">Select Schools</span>
+              <h3>Search &amp; Add Schools to Batch</h3>
+            </div>
+            <p class="card-desc">Search by <strong>School Name</strong> to add one or more schools to your working
+              batch. Live Preview, Step 3, and the Outlook Queue only show the schools you add here.</p>
+          </div>
+          <div class="school-picker-actions">
+            <span id="schoolPickerCountPill" class="count-pill">0 selected</span>
+            <button type="button" id="addAllSchoolsBtn" class="btn btn-secondary btn-sm" disabled>Add All (0)</button>
+            <button type="button" id="clearSelectedSchoolsBtn" class="btn btn-ghost btn-sm" disabled>Clear All</button>
+          </div>
+        </div>
+
+        <div class="school-search-bar-wrap">
+          <div class="school-combobox" id="schoolCombobox">
+            <svg class="school-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input type="text" id="schoolSearchInput" class="school-search-input"
+              placeholder="Upload KHC tracker spreadsheet (.xlsx) above to search schools..." autocomplete="off"
+              spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"
+              aria-controls="schoolSearchListbox" aria-activedescendant="" aria-label="Search schools by School Name"
+              disabled />
+            <ul id="schoolSearchListbox" class="school-search-listbox hidden" role="listbox"
+              aria-label="Matching schools"></ul>
+          </div>
+        </div>
+
+        <div id="selectedSchoolsChipsWrap" class="selected-schools-chips-wrap hidden">
+          <div id="selectedSchoolsChips" class="selected-schools-chips" aria-label="Selected schools in batch"></div>
+        </div>
+      </section>
+
       <!-- Live Real-Time Document Preview & Inline Field Studio -->
       <section class="card live-studio-section" id="liveStudioSection">
         <div class="section-top studio-header-row">
@@ -434,16 +474,15 @@
         </div>
 
         <div id="emptyPreviewState" class="empty-state">
-          <p>Upload your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> above to preview schools and
-            event schedules.</p>
+          <p>Upload your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> above, then search and add
+            schools to preview schedules and generate files.</p>
         </div>
 
         <div id="schoolsTableWrap" class="table-wrap hidden">
           <div class="table-toolbar">
-            <label class="checkbox-label">
-              <input type="checkbox" id="selectAllSchools" checked />
-              <span>Select all schools (<span id="selectedSchoolsCount">0</span>)</span>
-            </label>
+            <span class="batch-count-label"><strong id="selectedSchoolsCount">0</strong> <span
+                id="selectedSchoolsUnit">schools</span> in batch<span class="batch-total-hint"
+                id="selectedSchoolsTotalHint"></span></span>
             <span class="toolbar-tip">Tip: Click any template chip above or <strong>Live Preview</strong> below to
               inspect the merged Word doc.</span>
           </div>
@@ -451,14 +490,13 @@
             <table class="schools-table">
               <thead>
                 <tr>
-                  <th class="col-check"></th>
                   <th>School Name</th>
                   <th>Contacts</th>
                   <th>Email Schedule (<code>Mth00</code>)</th>
                   <th>Teacher Blurb Dates</th>
                   <th>Due Date</th>
                   <th>Incentives &amp; Links</th>
-                  <th>Preview</th>
+                  <th>Actions</th>
                 </tr>
               </thead>
               <tbody id="schoolsTableBody"></tbody>
@@ -579,7 +617,8 @@
         <div id="outlookQueueStatus" class="status-box hidden" aria-live="polite"></div>
 
         <div id="outlookQueueEmptyState" class="empty-state">
-          <p>Load your KHC spreadsheet and Word templates above to populate the Outlook email queue.</p>
+          <p>Load your KHC spreadsheet, add at least one school above, and select templates to populate the Outlook
+            email queue.</p>
         </div>
 
         <div id="outlookQueueTableWrap" class="table-wrap hidden">
@@ -643,6 +682,7 @@
   <script src="js/tables-ui.js"></script>
   <script src="js/studio-ui.js"></script>
   <script src="js/outlook-queue.js"></script>
+  <script src="js/school-picker.js"></script>
   <script src="js/ingestion.js"></script>
   <script src="js/batch-export.js"></script>
   <script src="js/app.js"></script>

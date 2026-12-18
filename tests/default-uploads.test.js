@@ -176,6 +176,7 @@ test("6. Canonical script DAG order and single-source template rule consistency"
     "js/tables-ui.js",
     "js/studio-ui.js",
     "js/outlook-queue.js",
+    "js/school-picker.js",
     "js/ingestion.js",
     "js/batch-export.js",
     "js/app.js",

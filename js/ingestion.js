@@ -17,7 +17,7 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
     .map((r) => {
       const schoolRow = {
         ...r,
-        _selected: true,
+        _selected: false,
         _original: { ...r },
         _modifiedCols: new Set(),
       };
@@ -34,9 +34,16 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
   const missingCols = REQUIRED_EXCEL_COLUMNS.filter((c) => !presentCols.has(c));
 
   state.schools = validSchools;
-  state.preview.schoolIdx = 0;
+  state.preview.schoolIdx = -1;
+  state.schoolPicker.query = "";
+  state.schoolPicker.activeIndex = -1;
+  state.schoolPicker.isOpen = false;
+  state.schoolPicker.selectedOrder = [];
+  const searchInputEl = document.getElementById("schoolSearchInput");
+  if (searchInputEl) searchInputEl.value = "";
 
   renderExcelLoadStatus(fileName, selectedSheetName, validSchools.length, missingCols);
+  renderSchoolPicker();
   renderSchoolsTable();
   if (syncStudio) {
     syncUiAfterDataChange({ reloadEditor: true, triggerRender: true });
@@ -105,6 +112,7 @@ function syncUiAfterDataChange({
   resetQueueOverrides = false,
 } = {}) {
   renderTemplateChecklists();
+  renderSchoolPicker();
   syncDefaultActionButtons();
   syncLiveStudioControls({ reloadEditor, triggerRender });
   updateGenerateButtonState();

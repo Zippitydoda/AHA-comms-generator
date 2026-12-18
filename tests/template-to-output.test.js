@@ -354,6 +354,7 @@ test("3. Live inline field override updates merged output vs saved baseline and 
   const { app, JSZip } = loadAppContext();
   const { schools, templates } = loadCurrentInputs(app);
 
+  app.addSchoolToBatch(0);
   const schoolRow = schools[0];
   const origSchoolName = schoolRow["School Name"];
   const origCommsName = schoolRow["Comms Name"];

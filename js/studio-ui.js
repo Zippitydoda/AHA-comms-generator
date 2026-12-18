@@ -47,7 +47,7 @@ function updateActiveSchoolDropdownLabel(idx) {
   const row = state.schools[idx];
   if (!schoolSelect || !row) return;
   const opt =
-    (schoolSelect.options && schoolSelect.options[idx]) ||
+    Array.from(schoolSelect.options || []).find((o) => Number(o.value) === idx) ||
     (typeof schoolSelect.querySelector === "function"
       ? schoolSelect.querySelector(`option[value="${idx}"]`)
       : null);
@@ -60,19 +60,31 @@ function updateActiveSchoolDropdownLabel(idx) {
 
 function syncSchoolDropdownOptions() {
   const schoolSelect = document.getElementById("previewSchoolSelect");
+  if (!schoolSelect) return;
+
   if (state.schools.length === 0) {
+    state.preview.schoolIdx = -1;
     schoolSelect.disabled = true;
-    schoolSelect.innerHTML = `<option value="">Upload Comms Merge.xlsx first...</option>`;
+    schoolSelect.innerHTML = `<option value="">Upload KHC tracker spreadsheet (.xlsx) first...</option>`;
     return;
   }
 
-  if (state.preview.schoolIdx < 0 || state.preview.schoolIdx >= state.schools.length) {
-    state.preview.schoolIdx = 0;
+  const selectedIndices = getSelectedSchoolIndices();
+  if (selectedIndices.length === 0) {
+    state.preview.schoolIdx = -1;
+    schoolSelect.disabled = true;
+    schoolSelect.innerHTML = `<option value="">Search and add a school above to preview...</option>`;
+    return;
+  }
+
+  if (!selectedIndices.includes(state.preview.schoolIdx)) {
+    state.preview.schoolIdx = selectedIndices[0];
   }
 
   schoolSelect.disabled = false;
-  schoolSelect.innerHTML = state.schools
-    .map((row, idx) => {
+  schoolSelect.innerHTML = selectedIndices
+    .map((idx) => {
+      const row = state.schools[idx];
       return `<option value="${idx}" ${idx === state.preview.schoolIdx ? "selected" : ""}>${escapeHtml(formatSchoolDropdownLabel(row, idx))}</option>`;
     })
     .join("");
@@ -142,24 +154,28 @@ function populateEditorInputsList(inputs, row) {
 }
 
 function populateEditorInputsForActiveSchool() {
-  const hasSchools = state.schools.length > 0;
+  const row = getActivePreviewSchool();
+  const hasActiveSchool = Boolean(row);
   const noticeEl = document.getElementById("editorNoSchoolNotice");
   const fieldsContainer = document.getElementById("editorFieldsContainer");
   const modBadge = document.getElementById("editorModifiedBadge");
   const resetBtn = document.getElementById("resetSchoolBtn");
 
-  noticeEl.classList.toggle("hidden", hasSchools);
-  fieldsContainer.classList.toggle("editor-disabled", !hasSchools);
+  noticeEl.classList.toggle("hidden", hasActiveSchool);
+  fieldsContainer.classList.toggle("editor-disabled", !hasActiveSchool);
 
   const inputs = fieldsContainer.querySelectorAll("[data-col]");
-  if (!hasSchools) {
+  if (!hasActiveSchool) {
+    noticeEl.innerHTML =
+      state.schools.length > 0
+        ? `Previewing unmerged template. Search and add a <strong>school above</strong> to merge and edit fields live.`
+        : `Previewing unmerged template. Load your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> to edit school fields live.`;
     populateEditorInputsList(inputs, null);
     modBadge.classList.add("hidden");
     resetBtn.classList.add("hidden");
     return;
   }
 
-  const row = state.schools[state.preview.schoolIdx];
   populateEditorInputsList(inputs, row);
   updateEditorModifiedSummary(row);
 }
@@ -197,7 +213,7 @@ function updateStudioPathBar() {
   dlBtn.disabled = false;
   dlPdfBtn.disabled = false;
 
-  const row = state.schools[state.preview.schoolIdx] || null;
+  const row = getActivePreviewSchool();
   const mergeInfo = row ? buildReplacements(row, state.excelDateColumns) : null;
   const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
   if (state.outputFormat === "pdf") {
@@ -244,7 +260,7 @@ function renderExtraEditorFieldsForActiveTemplate(analysis) {
 
   listEl.innerHTML = htmlParts.join("");
   groupEl.classList.remove("hidden");
-  const row = state.schools[state.preview.schoolIdx] || null;
+  const row = getActivePreviewSchool();
   populateEditorInputsList(listEl.querySelectorAll("[data-col]"), row);
 }
 
@@ -316,7 +332,7 @@ async function updateStudioMergeFieldsBar() {
     return;
   }
 
-  const row = state.schools[state.preview.schoolIdx] || null;
+  const row = getActivePreviewSchool();
   const analysis = analyzeTemplateMergeFields(
     placeholders,
     row,
@@ -486,7 +502,7 @@ async function renderLivePreviewNow() {
   setSyncStatus("rendering", "Rendering Word preview...");
 
   try {
-    const row = state.schools[state.preview.schoolIdx] || null;
+    const row = getActivePreviewSchool();
     let docBytes;
     if (row) {
       const mergeInfo = buildReplacements(row, state.excelDateColumns);
@@ -573,7 +589,7 @@ async function renderLivePreviewNow() {
 }
 
 function handleInlineEditorInput(inputEl) {
-  const row = state.schools[state.preview.schoolIdx];
+  const row = getActivePreviewSchool();
   if (!row) return;
 
   const col = inputEl.getAttribute("data-col");
@@ -615,7 +631,7 @@ function handleInlineEditorInput(inputEl) {
 }
 
 function resetActiveSchoolOverrides() {
-  const row = state.schools[state.preview.schoolIdx];
+  const row = getActivePreviewSchool();
   if (!row || !row._original) return;
 
   for (const col of Array.from(row._modifiedCols)) {
@@ -635,7 +651,12 @@ function resetActiveSchoolOverrides() {
 }
 
 function openStudioForSchoolAndTemplate(schoolIdx, templateId = null) {
-  if (typeof schoolIdx === "number" && schoolIdx >= 0 && schoolIdx < state.schools.length) {
+  if (
+    typeof schoolIdx === "number" &&
+    schoolIdx >= 0 &&
+    schoolIdx < state.schools.length &&
+    state.schools[schoolIdx]?._selected
+  ) {
     state.preview.schoolIdx = schoolIdx;
   }
   if (templateId && state.templates.has(templateId)) {

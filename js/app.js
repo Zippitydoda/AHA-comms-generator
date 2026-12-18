@@ -199,43 +199,29 @@ function wireTemplateGroupControls() {
 }
 
 function wireSchoolsTableEvents() {
-  document.getElementById("selectAllSchools").addEventListener("change", (e) => {
-    const checked = e.target.checked;
-    state.schools.forEach((s) => {
-      s._selected = checked;
-    });
-    document.querySelectorAll(".school-row-check").forEach((cb) => {
-      cb.checked = checked;
-    });
-    clearGeneratedOutputs();
-    syncSelectedSchoolsCount();
-    scheduleOutlookQueueRebuild(60);
-  });
-
   const tbody = document.getElementById("schoolsTableBody");
-  tbody.addEventListener("change", (e) => {
-    if (!e.target.classList.contains("school-row-check")) return;
-    const idx = Number(e.target.dataset.idx);
-    if (!state.schools[idx]) return;
-    state.schools[idx]._selected = e.target.checked;
-    clearGeneratedOutputs();
-    syncSelectedSchoolsCount();
-    scheduleOutlookQueueRebuild(60);
-  });
-
   tbody.addEventListener("click", (e) => {
     const previewBtn = e.target.closest(".open-school-preview-btn");
-    if (!previewBtn) return;
-    openStudioForSchoolAndTemplate(Number(previewBtn.dataset.idx), null);
+    if (previewBtn) {
+      openStudioForSchoolAndTemplate(Number(previewBtn.dataset.idx), null);
+      renderSchoolPicker();
+      return;
+    }
+
+    const removeBtn = e.target.closest(".remove-school-row-btn");
+    if (removeBtn) {
+      removeSchoolFromBatch(Number(removeBtn.dataset.idx));
+    }
   });
 }
 
 function wireLiveStudioEvents() {
   document.getElementById("previewSchoolSelect").addEventListener("change", (e) => {
     const idx = Number(e.target.value);
-    if (!Number.isNaN(idx) && state.schools[idx]) {
+    if (!Number.isNaN(idx) && state.schools[idx] && state.schools[idx]._selected) {
       state.preview.schoolIdx = idx;
       syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
+      renderSchoolPicker();
     }
   });
 
@@ -355,12 +341,17 @@ async function initApp() {
     return;
   }
 
-  state.hooks.onSchoolMutated = () => scheduleOutlookQueueRebuild();
+  state.hooks.onSchoolMutated = () => {
+    renderSchoolPicker();
+    scheduleOutlookQueueRebuild();
+  };
   renderTemplateChecklists();
+  renderSchoolPicker();
   syncDefaultActionButtons();
 
   wireUploadInputs();
   wireTemplateGroupControls();
+  wireSchoolPickerEvents();
   wireSchoolsTableEvents();
   wireLiveStudioEvents();
   wireOutputListEvents();
