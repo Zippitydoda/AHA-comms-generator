@@ -210,20 +210,20 @@ function matchTemplatesAgainstExpected(loadedItems, expectedDefs) {
   const usedIds = new Set();
   const slots = [];
 
-  for (const exp of expectedDefs) {
+  for (const expectedTemplate of expectedDefs) {
     const match = loadedItems.find(
-      (it) =>
-        !usedIds.has(it.id) &&
-        (it.name.toLowerCase() === exp.name.toLowerCase() ||
-          (exp.fyPattern && exp.fyPattern.test(it.name)))
+      (loadedTemplate) =>
+        !usedIds.has(loadedTemplate.id) &&
+        (loadedTemplate.name.toLowerCase() === expectedTemplate.name.toLowerCase() ||
+          (expectedTemplate.fyPattern && expectedTemplate.fyPattern.test(loadedTemplate.name)))
     );
     if (match) {
       usedIds.add(match.id);
     }
-    slots.push({ expected: exp, matched: match || null });
+    slots.push({ expected: expectedTemplate, matched: match || null });
   }
 
-  const unmatchedLoaded = loadedItems.filter((it) => !usedIds.has(it.id));
+  const unmatchedLoaded = loadedItems.filter((loadedTemplate) => !usedIds.has(loadedTemplate.id));
   return { slots, unmatchedLoaded };
 }
 
@@ -348,13 +348,13 @@ function classifyTemplate(fileName, relativePath = "", forcedCategory = null) {
     return forcedCategory;
   }
 
-  const normPath = String(relativePath || "").replace(/\\/g, "/").toLowerCase();
-  const pathSegments = normPath.split("/").slice(0, -1);
+  const normalizedPath = String(relativePath || "").replace(/\\/g, "/").toLowerCase();
+  const pathSegments = normalizedPath.split("/").slice(0, -1);
 
-  if (pathSegments.some((seg) => seg.includes("secretary"))) {
+  if (pathSegments.some((pathSegment) => pathSegment.includes("secretary"))) {
     return "secretary";
   }
-  if (pathSegments.some((seg) => seg === "templates")) {
+  if (pathSegments.some((pathSegment) => pathSegment === "templates")) {
     return "school";
   }
 
@@ -379,26 +379,32 @@ function makeTemplateId(category, fileName) {
   return `${category}:${fileName.toLowerCase()}`;
 }
 
-function resolveOutputFileSpec(tmpl, row, mergeInfo, folderOverride = null, usedRelPathsLower = null) {
+function resolveOutputFileSpec(
+  templateRecord,
+  row,
+  mergeInfo,
+  folderOverride = null,
+  usedRelativePathsLower = null
+) {
   const safeSchool = (mergeInfo && mergeInfo.safeSchoolName) || "Template Preview";
   const folderName = folderOverride || safeSchool;
-  const cleanTmplName = String(tmpl.name || "").replace(/\\/g, "/").split("/").pop();
+  const cleanTemplateName = String(templateRecord.name || "").replace(/\\/g, "/").split("/").pop();
 
-  let rawOutputName = cleanTmplName
+  let rawOutputName = cleanTemplateName
     .replace(/SCHOOL/g, () => safeSchool)
     .replace(/TEMPLATE/g, () => safeSchool);
 
-  if (tmpl.dateCol && row) {
-    const fileDate = formatDateFilename(row[tmpl.dateCol]);
+  if (templateRecord.dateCol && row) {
+    const fileDate = formatDateFilename(row[templateRecord.dateCol]);
     if (fileDate) {
       rawOutputName = rawOutputName.replace(/Mth00/g, fileDate).replace(/Mon00/g, fileDate);
     }
   }
 
-  const subfolder = tmpl.category === "secretary" ? "Secretary Emails" : "";
+  const subfolder = templateRecord.category === "secretary" ? "Secretary Emails" : "";
   let outputName = sanitizeFilename(rawOutputName) || "Document.docx";
-  if (usedRelPathsLower) {
-    outputName = allocateUniqueOutputName(outputName, subfolder, usedRelPathsLower);
+  if (usedRelativePathsLower) {
+    outputName = allocateUniqueOutputName(outputName, subfolder, usedRelativePathsLower);
   }
 
   const pdfOutputName = /\.docx$/i.test(outputName)
@@ -433,7 +439,7 @@ function getOrderedTemplates({ includeDisabledGroups = false } = {}) {
 
   function orderAgainstExpected(loadedItems, expectedDefs) {
     const { slots, unmatchedLoaded } = matchTemplatesAgainstExpected(loadedItems, expectedDefs);
-    return [...slots.filter((s) => s.matched).map((s) => s.matched), ...unmatchedLoaded];
+    return [...slots.filter((slot) => slot.matched).map((slot) => slot.matched), ...unmatchedLoaded];
   }
 
   const orderedSchool = orderAgainstExpected(byCategory.school, EXPECTED_SCHOOL_TEMPLATES);
@@ -456,8 +462,8 @@ function getOrderedTemplates({ includeDisabledGroups = false } = {}) {
 function allocateUniqueKey(
   base,
   usedSet,
-  formatCandidate = (b, suffix) => `${b} (${suffix})`,
-  toKey = (val) => String(val).toLowerCase()
+  formatCandidate = (baseName, suffix) => `${baseName} (${suffix})`,
+  toKey = (candidateValue) => String(candidateValue).toLowerCase()
 ) {
   let candidate = base;
   let suffix = 2;
@@ -473,15 +479,15 @@ function allocateUniqueFolderName(baseFolder, usedFoldersLower) {
   return allocateUniqueKey(baseFolder || "School", usedFoldersLower);
 }
 
-function allocateUniqueOutputName(outputName, subfolder, usedRelPathsLower) {
-  if (!usedRelPathsLower) return outputName;
-  const extMatch = outputName.match(/^([\s\S]*?)(\.[^.]+)$/);
-  const stem = extMatch ? extMatch[1] : outputName;
-  const ext = extMatch ? extMatch[2] : "";
+function allocateUniqueOutputName(outputName, subfolder, usedRelativePathsLower) {
+  if (!usedRelativePathsLower) return outputName;
+  const extensionMatch = outputName.match(/^([\s\S]*?)(\.[^.]+)$/);
+  const stem = extensionMatch ? extensionMatch[1] : outputName;
+  const fileExtension = extensionMatch ? extensionMatch[2] : "";
   return allocateUniqueKey(
     outputName,
-    usedRelPathsLower,
-    (_base, suffix) => `${stem} (${suffix})${ext}`,
+    usedRelativePathsLower,
+    (_base, suffix) => `${stem} (${suffix})${fileExtension}`,
     (name) => (subfolder ? `${subfolder}/${name}` : name).toLowerCase()
   );
 }
@@ -491,16 +497,16 @@ function getSelectedSchoolIndices() {
   const seen = new Set();
   const ordered = [];
 
-  for (const idx of state.schoolPicker.selectedOrder) {
+  for (const schoolIndex of state.schoolPicker.selectedOrder) {
     if (
-      Number.isInteger(idx) &&
-      idx >= 0 &&
-      idx < state.schools.length &&
-      state.schools[idx]._selected &&
-      !seen.has(idx)
+      Number.isInteger(schoolIndex) &&
+      schoolIndex >= 0 &&
+      schoolIndex < state.schools.length &&
+      state.schools[schoolIndex]._selected &&
+      !seen.has(schoolIndex)
     ) {
-      seen.add(idx);
-      ordered.push(idx);
+      seen.add(schoolIndex);
+      ordered.push(schoolIndex);
     }
   }
 
@@ -515,15 +521,17 @@ function getSelectedSchoolIndices() {
 }
 
 function getSelectedSchoolEntries() {
-  return getSelectedSchoolIndices().map((schoolIdx) => ({
-    row: state.schools[schoolIdx],
-    schoolIdx,
+  return getSelectedSchoolIndices().map((schoolIndex) => ({
+    row: state.schools[schoolIndex],
+    schoolIdx: schoolIndex,
   }));
 }
 
 function getActivePreviewSchool() {
-  const idx = state.preview.schoolIdx;
-  if (!Number.isInteger(idx) || idx < 0 || idx >= state.schools.length) return null;
-  const row = state.schools[idx];
+  const schoolIndex = state.preview.schoolIdx;
+  if (!Number.isInteger(schoolIndex) || schoolIndex < 0 || schoolIndex >= state.schools.length) {
+    return null;
+  }
+  const row = state.schools[schoolIndex];
   return row && row._selected ? row : null;
 }

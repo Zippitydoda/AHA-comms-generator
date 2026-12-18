@@ -4,13 +4,13 @@ const SCHOOL_PICKER_MAX_SUGGESTIONS = 50;
 
 function highlightSchoolNameMatch(schoolName, query) {
   const name = String(schoolName || "");
-  const q = cleanStr(query);
-  if (!q) return escapeHtml(name);
+  const trimmedQuery = cleanStr(query);
+  if (!trimmedQuery) return escapeHtml(name);
 
-  const matchStart = name.toLowerCase().indexOf(q.toLowerCase());
+  const matchStart = name.toLowerCase().indexOf(trimmedQuery.toLowerCase());
   if (matchStart === -1) return escapeHtml(name);
 
-  const matchEnd = matchStart + q.length;
+  const matchEnd = matchStart + trimmedQuery.length;
   return (
     escapeHtml(name.slice(0, matchStart)) +
     `<mark class="search-match">${escapeHtml(name.slice(matchStart, matchEnd))}</mark>` +
@@ -25,13 +25,13 @@ function getSchoolSearchRank(nameLower, queryLower) {
 }
 
 function getMatchingSchoolsForQuery(query) {
-  const qLower = cleanStr(query).toLowerCase();
+  const normalizedQuery = cleanStr(query).toLowerCase();
   const matches = [];
   let alreadySelectedCount = 0;
   let totalAvailableCount = 0;
 
-  for (let idx = 0; idx < state.schools.length; idx++) {
-    const row = state.schools[idx];
+  for (let schoolIndex = 0; schoolIndex < state.schools.length; schoolIndex++) {
+    const row = state.schools[schoolIndex];
     if (!row) continue;
     const name = cleanStr(row["School Name"]);
     const nameLower = name.toLowerCase();
@@ -40,7 +40,7 @@ function getMatchingSchoolsForQuery(query) {
       totalAvailableCount++;
     }
 
-    if (qLower && !nameLower.includes(qLower)) {
+    if (normalizedQuery && !nameLower.includes(normalizedQuery)) {
       continue;
     }
 
@@ -50,9 +50,9 @@ function getMatchingSchoolsForQuery(query) {
     }
 
     matches.push({
-      idx,
-      name: name || `School ${idx + 1}`,
-      rank: qLower ? getSchoolSearchRank(nameLower, qLower) : 0,
+      idx: schoolIndex,
+      name: name || `School ${schoolIndex + 1}`,
+      rank: normalizedQuery ? getSchoolSearchRank(nameLower, normalizedQuery) : 0,
     });
   }
 
@@ -76,25 +76,25 @@ function syncAfterBatchSelectionChange({ reloadEditor = true, triggerRender = tr
   scheduleOutlookQueueRebuild(60);
 }
 
-function addSchoolToBatch(schoolIdx, { focusPreview = true, clearQuery = true } = {}) {
-  if (!Number.isInteger(schoolIdx) || schoolIdx < 0 || schoolIdx >= state.schools.length) {
+function addSchoolToBatch(schoolIndex, { focusPreview = true, clearQuery = true } = {}) {
+  if (!Number.isInteger(schoolIndex) || schoolIndex < 0 || schoolIndex >= state.schools.length) {
     return false;
   }
-  const row = state.schools[schoolIdx];
+  const row = state.schools[schoolIndex];
   if (!row) return false;
 
   row._selected = true;
-  if (!state.schoolPicker.selectedOrder.includes(schoolIdx)) {
-    state.schoolPicker.selectedOrder.push(schoolIdx);
+  if (!state.schoolPicker.selectedOrder.includes(schoolIndex)) {
+    state.schoolPicker.selectedOrder.push(schoolIndex);
   }
   if (focusPreview || state.preview.schoolIdx < 0) {
-    state.preview.schoolIdx = schoolIdx;
+    state.preview.schoolIdx = schoolIndex;
   }
 
   if (clearQuery) {
     state.schoolPicker.query = "";
-    const inputEl = document.getElementById("schoolSearchInput");
-    if (inputEl) inputEl.value = "";
+    const searchInputElement = document.getElementById("schoolSearchInput");
+    if (searchInputElement) searchInputElement.value = "";
     state.schoolPicker.isOpen = false;
     state.schoolPicker.activeIndex = -1;
   }
@@ -103,19 +103,19 @@ function addSchoolToBatch(schoolIdx, { focusPreview = true, clearQuery = true } 
   return true;
 }
 
-function removeSchoolFromBatch(schoolIdx) {
-  if (!Number.isInteger(schoolIdx) || schoolIdx < 0 || schoolIdx >= state.schools.length) {
+function removeSchoolFromBatch(schoolIndex) {
+  if (!Number.isInteger(schoolIndex) || schoolIndex < 0 || schoolIndex >= state.schools.length) {
     return false;
   }
-  const row = state.schools[schoolIdx];
+  const row = state.schools[schoolIndex];
   if (!row) return false;
 
   row._selected = false;
   state.schoolPicker.selectedOrder = state.schoolPicker.selectedOrder.filter(
-    (idx) => idx !== schoolIdx
+    (selectedIndex) => selectedIndex !== schoolIndex
   );
 
-  if (state.preview.schoolIdx === schoolIdx) {
+  if (state.preview.schoolIdx === schoolIndex) {
     const remaining = getSelectedSchoolIndices();
     state.preview.schoolIdx = remaining.length > 0 ? remaining[0] : -1;
   }
@@ -129,7 +129,10 @@ function addAllSchoolsToBatch() {
 
   const existingSet = new Set(
     state.schoolPicker.selectedOrder.filter(
-      (idx) => idx >= 0 && idx < state.schools.length && state.schools[idx]?._selected
+      (existingIndex) =>
+        existingIndex >= 0 &&
+        existingIndex < state.schools.length &&
+        state.schools[existingIndex]?._selected
     )
   );
   const nextOrder = Array.from(existingSet);
@@ -155,8 +158,8 @@ function addAllSchoolsToBatch() {
   state.schoolPicker.query = "";
   state.schoolPicker.isOpen = false;
   state.schoolPicker.activeIndex = -1;
-  const inputEl = document.getElementById("schoolSearchInput");
-  if (inputEl) inputEl.value = "";
+  const searchInputElement = document.getElementById("schoolSearchInput");
+  if (searchInputElement) searchInputElement.value = "";
 
   syncAfterBatchSelectionChange({ reloadEditor: true, triggerRender: true });
 }
@@ -176,36 +179,36 @@ function clearSelectedSchoolsBatch() {
 function closeSchoolSearchListbox() {
   state.schoolPicker.isOpen = false;
   state.schoolPicker.activeIndex = -1;
-  const listboxEl = document.getElementById("schoolSearchListbox");
-  const inputEl = document.getElementById("schoolSearchInput");
-  if (listboxEl) {
-    listboxEl.classList.add("hidden");
-    listboxEl.innerHTML = "";
+  const listboxElement = document.getElementById("schoolSearchListbox");
+  const searchInputElement = document.getElementById("schoolSearchInput");
+  if (listboxElement) {
+    listboxElement.classList.add("hidden");
+    listboxElement.innerHTML = "";
   }
-  if (inputEl) {
-    inputEl.setAttribute("aria-expanded", "false");
-    inputEl.setAttribute("aria-activedescendant", "");
+  if (searchInputElement) {
+    searchInputElement.setAttribute("aria-expanded", "false");
+    searchInputElement.setAttribute("aria-activedescendant", "");
   }
 }
 
 function buildSchoolListboxEmptyHtml(query, alreadySelectedCount, totalSchoolsCount) {
-  const q = cleanStr(query);
+  const trimmedQuery = cleanStr(query);
   if (totalSchoolsCount === 0) {
     return `<li class="school-listbox-empty">Upload a KHC tracker spreadsheet (.xlsx) first.</li>`;
   }
-  if (!q && alreadySelectedCount === totalSchoolsCount) {
+  if (!trimmedQuery && alreadySelectedCount === totalSchoolsCount) {
     return `<li class="school-listbox-empty">All ${totalSchoolsCount} schools are already in your batch.</li>`;
   }
-  if (q && alreadySelectedCount > 0) {
-    return `<li class="school-listbox-empty">All matching schools for &quot;${escapeHtml(q)}&quot; are already in your batch.</li>`;
+  if (trimmedQuery && alreadySelectedCount > 0) {
+    return `<li class="school-listbox-empty">All matching schools for &quot;${escapeHtml(trimmedQuery)}&quot; are already in your batch.</li>`;
   }
-  return `<li class="school-listbox-empty">No schools matching &quot;${escapeHtml(q)}&quot;.</li>`;
+  return `<li class="school-listbox-empty">No schools matching &quot;${escapeHtml(trimmedQuery)}&quot;.</li>`;
 }
 
 function renderSchoolSearchListbox() {
-  const listboxEl = document.getElementById("schoolSearchListbox");
-  const inputEl = document.getElementById("schoolSearchInput");
-  if (!listboxEl || !inputEl) return;
+  const listboxElement = document.getElementById("schoolSearchListbox");
+  const searchInputElement = document.getElementById("schoolSearchInput");
+  if (!listboxElement || !searchInputElement) return;
 
   if (!state.schoolPicker.isOpen || state.schools.length === 0) {
     closeSchoolSearchListbox();
@@ -215,13 +218,13 @@ function renderSchoolSearchListbox() {
   const { matches, alreadySelectedCount } = getMatchingSchoolsForQuery(state.schoolPicker.query);
   const visible = matches.slice(0, SCHOOL_PICKER_MAX_SUGGESTIONS);
 
-  listboxEl.classList.remove("hidden");
-  inputEl.setAttribute("aria-expanded", "true");
+  listboxElement.classList.remove("hidden");
+  searchInputElement.setAttribute("aria-expanded", "true");
 
   if (visible.length === 0) {
     state.schoolPicker.activeIndex = -1;
-    inputEl.setAttribute("aria-activedescendant", "");
-    listboxEl.innerHTML = buildSchoolListboxEmptyHtml(
+    searchInputElement.setAttribute("aria-activedescendant", "");
+    listboxElement.innerHTML = buildSchoolListboxEmptyHtml(
       state.schoolPicker.query,
       alreadySelectedCount,
       state.schools.length
@@ -236,15 +239,15 @@ function renderSchoolSearchListbox() {
   }
 
   const optionHtml = visible
-    .map((item, pos) => {
-      const isActive = pos === state.schoolPicker.activeIndex;
-      const optId = `school-option-${item.idx}`;
+    .map((item, optionPosition) => {
+      const isActive = optionPosition === state.schoolPicker.activeIndex;
+      const optionId = `school-option-${item.idx}`;
       return `
-        <li id="${optId}"
+        <li id="${optionId}"
             class="school-listbox-option${isActive ? " is-active" : ""}"
             role="option"
             data-idx="${item.idx}"
-            data-pos="${pos}"
+            data-pos="${optionPosition}"
             aria-selected="${isActive ? "true" : "false"}">
           <span class="school-listbox-name">${highlightSchoolNameMatch(item.name, state.schoolPicker.query)}</span>
           <span class="school-listbox-add-hint">+ Add</span>
@@ -259,67 +262,70 @@ function renderSchoolSearchListbox() {
       ? `<li class="school-listbox-meta">Showing first ${visible.length} of ${matches.length} matches — keep typing to narrow results</li>`
       : "";
 
-  listboxEl.innerHTML = optionHtml + overflowHtml;
+  listboxElement.innerHTML = optionHtml + overflowHtml;
   const activeItem = visible[state.schoolPicker.activeIndex];
-  inputEl.setAttribute("aria-activedescendant", activeItem ? `school-option-${activeItem.idx}` : "");
+  searchInputElement.setAttribute(
+    "aria-activedescendant",
+    activeItem ? `school-option-${activeItem.idx}` : ""
+  );
 }
 
-function syncListboxActiveHighlight(pos) {
-  state.schoolPicker.activeIndex = pos;
-  const listboxEl = document.getElementById("schoolSearchListbox");
-  const inputEl = document.getElementById("schoolSearchInput");
-  if (!listboxEl || !inputEl) return;
+function syncListboxActiveHighlight(optionPosition) {
+  state.schoolPicker.activeIndex = optionPosition;
+  const listboxElement = document.getElementById("schoolSearchListbox");
+  const searchInputElement = document.getElementById("schoolSearchInput");
+  if (!listboxElement || !searchInputElement) return;
 
-  let activeOptId = "";
-  listboxEl.querySelectorAll(".school-listbox-option[data-pos]").forEach((optEl) => {
-    const isActive = Number(optEl.getAttribute("data-pos")) === pos;
-    optEl.classList.toggle("is-active", isActive);
-    optEl.setAttribute("aria-selected", isActive ? "true" : "false");
+  let activeOptionId = "";
+  listboxElement.querySelectorAll(".school-listbox-option[data-pos]").forEach((optionElement) => {
+    const isActive = Number(optionElement.getAttribute("data-pos")) === optionPosition;
+    optionElement.classList.toggle("is-active", isActive);
+    optionElement.setAttribute("aria-selected", isActive ? "true" : "false");
     if (isActive) {
-      activeOptId = optEl.id || "";
+      activeOptionId = optionElement.id || "";
     }
   });
-  inputEl.setAttribute("aria-activedescendant", activeOptId);
+  searchInputElement.setAttribute("aria-activedescendant", activeOptionId);
 }
 
 function scrollActiveSchoolOptionIntoView() {
-  const listboxEl = document.getElementById("schoolSearchListbox");
-  if (!listboxEl) return;
-  const activeEl = listboxEl.querySelector(".school-listbox-option.is-active");
-  if (activeEl && typeof activeEl.scrollIntoView === "function") {
-    activeEl.scrollIntoView({ block: "nearest" });
+  const listboxElement = document.getElementById("schoolSearchListbox");
+  if (!listboxElement) return;
+  const activeOptionElement = listboxElement.querySelector(".school-listbox-option.is-active");
+  if (activeOptionElement && typeof activeOptionElement.scrollIntoView === "function") {
+    activeOptionElement.scrollIntoView({ block: "nearest" });
   }
 }
 
 function renderSelectedSchoolChips(selectedIndices) {
-  const wrapEl = document.getElementById("selectedSchoolsChipsWrap");
-  const chipsEl = document.getElementById("selectedSchoolsChips");
-  if (!wrapEl || !chipsEl) return;
+  const chipsWrapper = document.getElementById("selectedSchoolsChipsWrap");
+  const chipsContainer = document.getElementById("selectedSchoolsChips");
+  if (!chipsWrapper || !chipsContainer) return;
 
   if (selectedIndices.length === 0) {
-    wrapEl.classList.add("hidden");
-    chipsEl.innerHTML = "";
+    chipsWrapper.classList.add("hidden");
+    chipsContainer.innerHTML = "";
     return;
   }
 
-  wrapEl.classList.remove("hidden");
-  chipsEl.innerHTML = selectedIndices
-    .map((idx) => {
-      const row = state.schools[idx];
-      const name = cleanStr(row?.["School Name"]) || `School ${idx + 1}`;
-      const modCount = row && row._modifiedCols ? row._modifiedCols.size : 0;
-      const isActive = idx === state.preview.schoolIdx;
+  chipsWrapper.classList.remove("hidden");
+  chipsContainer.innerHTML = selectedIndices
+    .map((schoolIndex) => {
+      const row = state.schools[schoolIndex];
+      const name = cleanStr(row?.["School Name"]) || `School ${schoolIndex + 1}`;
+      const modifiedColumnCount = row && row._modifiedCols ? row._modifiedCols.size : 0;
+      const isActive = schoolIndex === state.preview.schoolIdx;
       const editedTag =
-        modCount > 0
-          ? `<span class="school-chip-edited" title="${modCount} inline override(s)">${modCount} edited</span>`
+        modifiedColumnCount > 0
+          ? `<span class="school-chip-edited" title="${modifiedColumnCount} inline override(s)">${modifiedColumnCount} edited</span>`
           : "";
       return `
-        <span class="school-chip${isActive ? " is-active-preview" : ""}" data-idx="${idx}">
-          <button type="button" class="school-chip-select" data-idx="${idx}" title="Preview ${escapeHtml(name)} in Live Preview">
+        <span class="school-chip${isActive ? " is-active-preview" : ""}" data-idx="${schoolIndex}">
+          <button type="button" class="school-chip-select" data-idx="${schoolIndex}" title="Preview ${escapeHtml(name)} in Live Preview">
             <span class="school-chip-name">${escapeHtml(name)}</span>
             ${editedTag}
           </button>
-          <button type="button" class="school-chip-remove" data-idx="${idx}" aria-label="Remove ${escapeHtml(name)} from batch" title="Remove from batch">×</button>
+          <button type="button" class="school-chip-remove" data-idx="${schoolIndex}" aria-label="Remove ${escapeHtml(name)} from batch" title="Remove from batch">×</button>
         </span>
       `;
     })
@@ -332,9 +338,9 @@ function renderSchoolPicker() {
   const selectedCount = selectedIndices.length;
 
   const countPill = document.getElementById("schoolPickerCountPill");
-  const addAllBtn = document.getElementById("addAllSchoolsBtn");
-  const clearBtn = document.getElementById("clearSelectedSchoolsBtn");
-  const inputEl = document.getElementById("schoolSearchInput");
+  const addAllButton = document.getElementById("addAllSchoolsBtn");
+  const clearSelectionButton = document.getElementById("clearSelectedSchoolsBtn");
+  const searchInputElement = document.getElementById("schoolSearchInput");
 
   if (countPill) {
     countPill.textContent =
@@ -344,19 +350,19 @@ function renderSchoolPicker() {
     countPill.classList.toggle("all-ready", selectedCount > 0);
   }
 
-  if (addAllBtn) {
-    addAllBtn.textContent = `Add All (${totalSchools})`;
-    addAllBtn.disabled = totalSchools === 0 || selectedCount === totalSchools;
+  if (addAllButton) {
+    addAllButton.textContent = `Add All (${totalSchools})`;
+    addAllButton.disabled = totalSchools === 0 || selectedCount === totalSchools;
   }
 
-  if (clearBtn) {
-    clearBtn.disabled = selectedCount === 0;
+  if (clearSelectionButton) {
+    clearSelectionButton.disabled = selectedCount === 0;
   }
 
-  if (inputEl) {
+  if (searchInputElement) {
     const hasSchools = totalSchools > 0;
-    inputEl.disabled = !hasSchools;
-    inputEl.placeholder = hasSchools
+    searchInputElement.disabled = !hasSchools;
+    searchInputElement.placeholder = hasSchools
       ? `Type a school name to add to batch (${totalSchools - selectedCount} available)...`
       : "Upload KHC tracker spreadsheet (.xlsx) above to search schools...";
   }
@@ -371,22 +377,22 @@ function renderSchoolPicker() {
 }
 
 function wireSchoolPickerEvents() {
-  const inputEl = document.getElementById("schoolSearchInput");
-  const listboxEl = document.getElementById("schoolSearchListbox");
-  const comboboxEl = document.getElementById("schoolCombobox");
-  const chipsEl = document.getElementById("selectedSchoolsChips");
-  const addAllBtn = document.getElementById("addAllSchoolsBtn");
-  const clearBtn = document.getElementById("clearSelectedSchoolsBtn");
+  const searchInputElement = document.getElementById("schoolSearchInput");
+  const listboxElement = document.getElementById("schoolSearchListbox");
+  const comboboxElement = document.getElementById("schoolCombobox");
+  const chipsContainer = document.getElementById("selectedSchoolsChips");
+  const addAllButton = document.getElementById("addAllSchoolsBtn");
+  const clearSelectionButton = document.getElementById("clearSelectedSchoolsBtn");
 
-  if (inputEl) {
-    inputEl.addEventListener("focus", () => {
+  if (searchInputElement) {
+    searchInputElement.addEventListener("focus", () => {
       if (state.schools.length === 0) return;
       state.schoolPicker.isOpen = true;
       state.schoolPicker.activeIndex = 0;
       renderSchoolSearchListbox();
     });
 
-    inputEl.addEventListener("input", (e) => {
+    searchInputElement.addEventListener("input", (e) => {
       if (state.schools.length === 0) return;
       state.schoolPicker.query = e.target.value;
       state.schoolPicker.isOpen = true;
@@ -394,7 +400,7 @@ function wireSchoolPickerEvents() {
       renderSchoolSearchListbox();
     });
 
-    inputEl.addEventListener("keydown", (e) => {
+    searchInputElement.addEventListener("keydown", (e) => {
       if (state.schools.length === 0) return;
       const { matches } = getMatchingSchoolsForQuery(state.schoolPicker.query);
       const visible = matches.slice(0, SCHOOL_PICKER_MAX_SUGGESTIONS);
@@ -427,7 +433,7 @@ function wireSchoolPickerEvents() {
         if (target) {
           e.preventDefault();
           addSchoolToBatch(target.idx, { focusPreview: true, clearQuery: true });
-          if (typeof inputEl.focus === "function") inputEl.focus();
+          if (typeof searchInputElement.focus === "function") searchInputElement.focus();
         }
       } else if (e.key === "Escape") {
         if (state.schoolPicker.isOpen) {
@@ -436,30 +442,30 @@ function wireSchoolPickerEvents() {
         } else if (state.schoolPicker.query) {
           e.preventDefault();
           state.schoolPicker.query = "";
-          inputEl.value = "";
+          searchInputElement.value = "";
         }
       }
     });
   }
 
-  if (listboxEl) {
-    listboxEl.addEventListener("mousedown", (e) => {
-      const optionEl = e.target.closest(".school-listbox-option[data-idx]");
-      if (!optionEl) return;
+  if (listboxElement) {
+    listboxElement.addEventListener("mousedown", (e) => {
+      const optionElement = e.target.closest(".school-listbox-option[data-idx]");
+      if (!optionElement) return;
       e.preventDefault();
-      const idx = Number(optionEl.getAttribute("data-idx"));
-      addSchoolToBatch(idx, { focusPreview: true, clearQuery: true });
-      if (inputEl && typeof inputEl.focus === "function") {
-        inputEl.focus();
+      const schoolIndex = Number(optionElement.getAttribute("data-idx"));
+      addSchoolToBatch(schoolIndex, { focusPreview: true, clearQuery: true });
+      if (searchInputElement && typeof searchInputElement.focus === "function") {
+        searchInputElement.focus();
       }
     });
 
-    listboxEl.addEventListener("mousemove", (e) => {
-      const optionEl = e.target.closest(".school-listbox-option[data-pos]");
-      if (!optionEl) return;
-      const pos = Number(optionEl.getAttribute("data-pos"));
-      if (!Number.isNaN(pos) && pos !== state.schoolPicker.activeIndex) {
-        syncListboxActiveHighlight(pos);
+    listboxElement.addEventListener("mousemove", (e) => {
+      const optionElement = e.target.closest(".school-listbox-option[data-pos]");
+      if (!optionElement) return;
+      const optionPosition = Number(optionElement.getAttribute("data-pos"));
+      if (!Number.isNaN(optionPosition) && optionPosition !== state.schoolPicker.activeIndex) {
+        syncListboxActiveHighlight(optionPosition);
       }
     });
   }
@@ -467,25 +473,29 @@ function wireSchoolPickerEvents() {
   if (typeof document.addEventListener === "function") {
     document.addEventListener("click", (e) => {
       if (!state.schoolPicker.isOpen) return;
-      if (comboboxEl && typeof comboboxEl.contains === "function" && !comboboxEl.contains(e.target)) {
+      if (
+        comboboxElement &&
+        typeof comboboxElement.contains === "function" &&
+        !comboboxElement.contains(e.target)
+      ) {
         closeSchoolSearchListbox();
       }
     });
   }
 
-  if (chipsEl) {
-    chipsEl.addEventListener("click", (e) => {
-      const removeBtn = e.target.closest(".school-chip-remove[data-idx]");
-      if (removeBtn) {
-        removeSchoolFromBatch(Number(removeBtn.getAttribute("data-idx")));
+  if (chipsContainer) {
+    chipsContainer.addEventListener("click", (e) => {
+      const removeButton = e.target.closest(".school-chip-remove[data-idx]");
+      if (removeButton) {
+        removeSchoolFromBatch(Number(removeButton.getAttribute("data-idx")));
         return;
       }
 
-      const selectBtn = e.target.closest(".school-chip-select[data-idx]");
-      if (selectBtn) {
-        const idx = Number(selectBtn.getAttribute("data-idx"));
-        if (state.schools[idx] && state.schools[idx]._selected) {
-          state.preview.schoolIdx = idx;
+      const selectButton = e.target.closest(".school-chip-select[data-idx]");
+      if (selectButton) {
+        const schoolIndex = Number(selectButton.getAttribute("data-idx"));
+        if (state.schools[schoolIndex] && state.schools[schoolIndex]._selected) {
+          state.preview.schoolIdx = schoolIndex;
           syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
           renderSchoolPicker();
         }
@@ -493,10 +503,10 @@ function wireSchoolPickerEvents() {
     });
   }
 
-  if (addAllBtn) {
-    addAllBtn.addEventListener("click", addAllSchoolsToBatch);
+  if (addAllButton) {
+    addAllButton.addEventListener("click", addAllSchoolsToBatch);
   }
-  if (clearBtn) {
-    clearBtn.addEventListener("click", clearSelectedSchoolsBatch);
+  if (clearSelectionButton) {
+    clearSelectionButton.addEventListener("click", clearSelectedSchoolsBatch);
   }
 }

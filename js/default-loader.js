@@ -8,19 +8,19 @@ function isFileProtocol() {
   );
 }
 
-function encodeRelativeAssetPath(relPath) {
-  return String(relPath || "")
+function encodeRelativeAssetPath(relativePath) {
+  return String(relativePath || "")
     .replace(/\\/g, "/")
     .split("/")
-    .filter((seg) => seg.length > 0)
-    .map((seg) => encodeURIComponent(seg))
+    .filter((pathSegment) => pathSegment.length > 0)
+    .map((pathSegment) => encodeURIComponent(pathSegment))
     .join("/");
 }
 
 function base64ToArrayBuffer(base64) {
-  const clean = String(base64 || "");
+  const cleanBase64 = String(base64 || "");
   if (typeof atob === "function") {
-    const binary = atob(clean);
+    const binary = atob(cleanBase64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
       bytes[i] = binary.charCodeAt(i);
@@ -28,9 +28,9 @@ function base64ToArrayBuffer(base64) {
     return bytes.buffer;
   }
   if (typeof Buffer !== "undefined") {
-    const buf = Buffer.from(clean, "base64");
-    const bytes = new Uint8Array(buf.byteLength);
-    bytes.set(buf);
+    const nodeBuffer = Buffer.from(cleanBase64, "base64");
+    const bytes = new Uint8Array(nodeBuffer.byteLength);
+    bytes.set(nodeBuffer);
     return bytes.buffer;
   }
   throw new Error("Base64 decoding is unavailable in this environment.");
@@ -59,7 +59,7 @@ function findBundleEntryForAsset(assetItem) {
   );
 }
 
-function ensureFileProtocolDefaultBundle(scriptSrc = "js/default-bundle.js") {
+function ensureFileProtocolDefaultBundle(scriptSource = "js/default-bundle.js") {
   if (typeof window !== "undefined" && window.KHC_DEFAULT_BUNDLE) {
     return Promise.resolve(true);
   }
@@ -77,7 +77,7 @@ function ensureFileProtocolDefaultBundle(scriptSrc = "js/default-bundle.js") {
 
   return new Promise((resolve) => {
     const script = document.createElement("script");
-    script.src = scriptSrc;
+    script.src = scriptSource;
     script.async = false;
     script.onload = () => {
       resolve(Boolean(typeof window !== "undefined" && window.KHC_DEFAULT_BUNDLE));
@@ -99,12 +99,12 @@ async function loadDefaultAssetBuffer(assetItem) {
     let fetchError = null;
     if (typeof fetch === "function") {
       try {
-        const res = await fetch(encodedPath, { cache: "no-cache" });
-        if (res && res.ok) {
-          return await res.arrayBuffer();
+        const response = await fetch(encodedPath, { cache: "no-cache" });
+        if (response && response.ok) {
+          return await response.arrayBuffer();
         }
         fetchError = new Error(
-          `HTTP ${res ? res.status : "error"} while loading "${assetItem.name || encodedPath}"`
+          `HTTP ${response ? response.status : "error"} while loading "${assetItem.name || encodedPath}"`
         );
       } catch (err) {
         fetchError = err;

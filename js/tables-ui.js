@@ -39,25 +39,27 @@ function buildTemplateChecklistItemHtml({
 }
 
 function renderSingleTemplateGroupChecklist({
-  listEl,
-  badgeEl,
-  wrapEl,
+  listElement,
+  badgeElement,
+  wrapperElement,
   expectedDefs,
   category,
 }) {
-  const loadedInCat = Array.from(state.templates.values()).filter((t) => t.category === category);
-  const { slots, unmatchedLoaded } = matchTemplatesAgainstExpected(loadedInCat, expectedDefs);
+  const loadedInCategory = Array.from(state.templates.values()).filter(
+    (templateRecord) => templateRecord.category === category
+  );
+  const { slots, unmatchedLoaded } = matchTemplatesAgainstExpected(loadedInCategory, expectedDefs);
   const htmlItems = [];
   let matchedCount = 0;
 
-  for (const { expected: exp, matched: found } of slots) {
+  for (const { expected: expectedTemplate, matched: found } of slots) {
     if (found) matchedCount++;
-    const displaySource = found ? found.name : exp.name;
+    const displaySource = found ? found.name : expectedTemplate.name;
     htmlItems.push(
       buildTemplateChecklistItemHtml({
         id: found ? found.id : "",
         label: formatChecklistShortLabel(displaySource),
-        title: found ? `Click to preview ${found.name}` : exp.name,
+        title: found ? `Click to preview ${found.name}` : expectedTemplate.name,
         isLoaded: Boolean(found),
         isExtra: false,
         isActivePreview: Boolean(found && state.preview.templateId === found.id),
@@ -65,53 +67,55 @@ function renderSingleTemplateGroupChecklist({
     );
   }
 
-  for (const extraInCat of unmatchedLoaded) {
+  for (const extraTemplate of unmatchedLoaded) {
     htmlItems.push(
       buildTemplateChecklistItemHtml({
-        id: extraInCat.id,
-        label: formatChecklistShortLabel(extraInCat.name),
-        title: `Click to preview ${extraInCat.name}`,
+        id: extraTemplate.id,
+        label: formatChecklistShortLabel(extraTemplate.name),
+        title: `Click to preview ${extraTemplate.name}`,
         isLoaded: true,
         isExtra: true,
-        isActivePreview: state.preview.templateId === extraInCat.id,
+        isActivePreview: state.preview.templateId === extraTemplate.id,
       })
     );
   }
 
-  listEl.innerHTML = htmlItems.join("");
-  badgeEl.textContent = `${matchedCount} / ${expectedDefs.length} ready`;
-  badgeEl.classList.toggle("all-ready", matchedCount === expectedDefs.length);
-  wrapEl.classList.toggle("group-disabled", !state.groupToggles[category]);
+  listElement.innerHTML = htmlItems.join("");
+  badgeElement.textContent = `${matchedCount} / ${expectedDefs.length} ready`;
+  badgeElement.classList.toggle("all-ready", matchedCount === expectedDefs.length);
+  wrapperElement.classList.toggle("group-disabled", !state.groupToggles[category]);
 }
 
 function renderTemplateChecklists() {
   renderSingleTemplateGroupChecklist({
-    listEl: document.getElementById("templateChecklist"),
-    badgeEl: document.getElementById("templateCountBadge"),
-    wrapEl: document.getElementById("schoolTemplatesGroupWrap"),
+    listElement: document.getElementById("templateChecklist"),
+    badgeElement: document.getElementById("templateCountBadge"),
+    wrapperElement: document.getElementById("schoolTemplatesGroupWrap"),
     expectedDefs: EXPECTED_SCHOOL_TEMPLATES,
     category: "school",
   });
 
   renderSingleTemplateGroupChecklist({
-    listEl: document.getElementById("secretaryChecklist"),
-    badgeEl: document.getElementById("secretaryCountBadge"),
-    wrapEl: document.getElementById("secretaryTemplatesGroupWrap"),
+    listElement: document.getElementById("secretaryChecklist"),
+    badgeElement: document.getElementById("secretaryCountBadge"),
+    wrapperElement: document.getElementById("secretaryTemplatesGroupWrap"),
     expectedDefs: EXPECTED_SECRETARY_TEMPLATES,
     category: "secretary",
   });
 
-  const extraWrap = document.getElementById("extraTemplatesGroupWrap");
-  const extraList = document.getElementById("extraChecklist");
-  const extraBadge = document.getElementById("extraCountBadge");
-  const extras = Array.from(state.templates.values()).filter((t) => t.category === "extra");
+  const extraWrapper = document.getElementById("extraTemplatesGroupWrap");
+  const extraListElement = document.getElementById("extraChecklist");
+  const extraBadgeElement = document.getElementById("extraCountBadge");
+  const extras = Array.from(state.templates.values()).filter(
+    (templateRecord) => templateRecord.category === "extra"
+  );
 
   if (extras.length > 0) {
-    extraWrap.classList.remove("hidden");
-    extraWrap.classList.toggle("group-disabled", !state.groupToggles.extra);
-    extraBadge.textContent = `${extras.length} loaded`;
-    extraBadge.classList.add("all-ready");
-    extraList.innerHTML = extras
+    extraWrapper.classList.remove("hidden");
+    extraWrapper.classList.toggle("group-disabled", !state.groupToggles.extra);
+    extraBadgeElement.textContent = `${extras.length} loaded`;
+    extraBadgeElement.classList.add("all-ready");
+    extraListElement.innerHTML = extras
       .map((item) =>
         buildTemplateChecklistItemHtml({
           id: item.id,
@@ -124,8 +128,8 @@ function renderTemplateChecklists() {
       )
       .join("");
   } else {
-    extraWrap.classList.add("hidden");
-    extraList.innerHTML = "";
+    extraWrapper.classList.add("hidden");
+    extraListElement.innerHTML = "";
   }
 
   document.getElementById("clearTemplatesBtn").classList.toggle("hidden", state.templates.size === 0);
@@ -136,16 +140,16 @@ function buildContactsCellHtml(row) {
   const volunteerEmail = cleanStr(row["Volunteer Email"]);
   const comms = cleanStr(row["Comms Name"]);
   const commsEmail = cleanStr(row["Comms Email"]);
-  const vEmailHtml = volunteerEmail
+  const volunteerEmailHtml = volunteerEmail
     ? ` <span class="contact-email">${escapeHtml(volunteerEmail)}</span>`
     : "";
-  const cEmailHtml = commsEmail
+  const commsEmailHtml = commsEmail
     ? ` <span class="contact-email">${escapeHtml(commsEmail)}</span>`
     : "";
   return `
     <div class="mini-meta">
-      <div><strong>Volunteer:</strong> ${escapeHtml(volunteer || "—")}${vEmailHtml}</div>
-      <div><strong>Comms:</strong> ${escapeHtml(comms || "—")}${cEmailHtml}</div>
+      <div><strong>Volunteer:</strong> ${escapeHtml(volunteer || "—")}${volunteerEmailHtml}</div>
+      <div><strong>Comms:</strong> ${escapeHtml(comms || "—")}${commsEmailHtml}</div>
     </div>
   `;
 }
@@ -155,8 +159,8 @@ function buildDateGridHtml(pairs) {
     <div class="date-grid">
       ${pairs
         .map(
-          ([label, rawVal]) =>
-            `<span>${escapeHtml(label)}</span><span>${escapeHtml(formatDateText(rawVal) || "—")}</span>`
+          ([label, rawDateValue]) =>
+            `<span>${escapeHtml(label)}</span><span>${escapeHtml(formatDateText(rawDateValue) || "—")}</span>`
         )
         .join("")}
     </div>
@@ -187,13 +191,13 @@ function buildIncentivesAndLinksCellHtml(row) {
   return `${incentivesHtml}<div class="link-badges">${friendlyBadge}${driveBadge}</div>`;
 }
 
-function buildSchoolRowHtml(row, idx) {
+function buildSchoolRowHtml(row, schoolIndex) {
   const schoolName = cleanStr(row["School Name"]);
-  const modCount = row._modifiedCols ? row._modifiedCols.size : 0;
-  const isPreviewing = state.preview.schoolIdx === idx;
+  const modifiedColumnCount = row._modifiedCols ? row._modifiedCols.size : 0;
+  const isPreviewing = state.preview.schoolIdx === schoolIndex;
   const editedBadge =
-    modCount > 0
-      ? `<span class="edited-row-pill" title="${modCount} inline override(s) applied">Edited (${modCount})</span>`
+    modifiedColumnCount > 0
+      ? `<span class="edited-row-pill" title="${modifiedColumnCount} inline override(s) applied">Edited (${modifiedColumnCount})</span>`
       : "";
 
   const emailScheduleHtml = buildDateGridHtml([
@@ -209,7 +213,7 @@ function buildSchoolRowHtml(row, idx) {
   ]);
 
   return `
-    <tr data-school-row="${idx}" class="${isPreviewing ? "is-previewing-row" : ""}">
+    <tr data-school-row="${schoolIndex}" class="${isPreviewing ? "is-previewing-row" : ""}">
       <td>
         <div class="school-title-wrap">
           <span class="school-title">${escapeHtml(schoolName || "Unnamed School")}</span>
@@ -225,10 +229,10 @@ function buildSchoolRowHtml(row, idx) {
       <td>${buildIncentivesAndLinksCellHtml(row)}</td>
       <td>
         <div class="school-row-actions">
-          <button type="button" class="btn btn-ghost btn-sm open-school-preview-btn" data-idx="${idx}">
+          <button type="button" class="btn btn-ghost btn-sm open-school-preview-btn" data-idx="${schoolIndex}">
             Live Preview
           </button>
-          <button type="button" class="btn btn-ghost btn-sm remove-school-row-btn" data-idx="${idx}" title="Remove ${escapeHtml(schoolName)} from batch">
+          <button type="button" class="btn btn-ghost btn-sm remove-school-row-btn" data-idx="${schoolIndex}" title="Remove ${escapeHtml(schoolName)} from batch">
             Remove
           </button>
         </div>
@@ -238,55 +242,62 @@ function buildSchoolRowHtml(row, idx) {
 }
 
 function renderSchoolsTable() {
-  const emptyEl = document.getElementById("emptyPreviewState");
-  const wrapEl = document.getElementById("schoolsTableWrap");
-  const tbody = document.getElementById("schoolsTableBody");
+  const emptyStateElement = document.getElementById("emptyPreviewState");
+  const wrapperElement = document.getElementById("schoolsTableWrap");
+  const tableBodyElement = document.getElementById("schoolsTableBody");
   const selectedEntries = getSelectedSchoolEntries();
 
   if (selectedEntries.length === 0) {
-    emptyEl.classList.remove("hidden");
-    wrapEl.classList.add("hidden");
-    tbody.innerHTML = "";
+    emptyStateElement.classList.remove("hidden");
+    wrapperElement.classList.add("hidden");
+    tableBodyElement.innerHTML = "";
     if (state.schools.length > 0) {
-      emptyEl.innerHTML = `<p>Loaded <strong>${state.schools.length}</strong> school${state.schools.length === 1 ? "" : "s"}. Use the <strong>Search &amp; Add Schools to Batch</strong> bar above to pick the school(s) you want to work on.</p>`;
+      emptyStateElement.innerHTML = `<p>Loaded <strong>${state.schools.length}</strong> school${state.schools.length === 1 ? "" : "s"}. Use the <strong>Search &amp; Add Schools to Batch</strong> bar above to pick the school(s) you want to work on.</p>`;
     } else {
-      emptyEl.innerHTML = `<p>Upload your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> above, then search and add schools to preview schedules and generate files.</p>`;
+      emptyStateElement.innerHTML = `<p>Upload your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> above, then search and add schools to preview schedules and generate files.</p>`;
     }
     syncSelectedSchoolsCount();
     return;
   }
 
-  emptyEl.classList.add("hidden");
-  wrapEl.classList.remove("hidden");
-  tbody.innerHTML = selectedEntries.map(({ row, schoolIdx }) => buildSchoolRowHtml(row, schoolIdx)).join("");
+  emptyStateElement.classList.add("hidden");
+  wrapperElement.classList.remove("hidden");
+  tableBodyElement.innerHTML = selectedEntries
+    .map(({ row, schoolIdx }) => buildSchoolRowHtml(row, schoolIdx))
+    .join("");
   syncSelectedSchoolsCount();
 }
 
-function refreshSingleSchoolTableRow(idx) {
-  const tr = document.querySelector(`#schoolsTableBody tr[data-school-row="${idx}"]`);
-  if (!tr || !state.schools[idx]) return;
-  const temp = document.createElement("tbody");
-  temp.innerHTML = buildSchoolRowHtml(state.schools[idx], idx).trim();
-  const nextTr = temp.firstElementChild;
-  if (nextTr) tr.replaceWith(nextTr);
+function refreshSingleSchoolTableRow(schoolIndex) {
+  const tableRowElement = document.querySelector(
+    `#schoolsTableBody tr[data-school-row="${schoolIndex}"]`
+  );
+  if (!tableRowElement || !state.schools[schoolIndex]) return;
+  const tempBody = document.createElement("tbody");
+  tempBody.innerHTML = buildSchoolRowHtml(state.schools[schoolIndex], schoolIndex).trim();
+  const replacementRowElement = tempBody.firstElementChild;
+  if (replacementRowElement) tableRowElement.replaceWith(replacementRowElement);
 }
 
 function updatePreviewingRowHighlight() {
-  document.querySelectorAll("#schoolsTableBody tr[data-school-row]").forEach((tr) => {
-    const rIdx = Number(tr.getAttribute("data-school-row"));
-    tr.classList.toggle("is-previewing-row", rIdx === state.preview.schoolIdx);
+  document.querySelectorAll("#schoolsTableBody tr[data-school-row]").forEach((tableRowElement) => {
+    const rowSchoolIndex = Number(tableRowElement.getAttribute("data-school-row"));
+    tableRowElement.classList.toggle(
+      "is-previewing-row",
+      rowSchoolIndex === state.preview.schoolIdx
+    );
   });
 }
 
 function syncSelectedSchoolsCount() {
   const selected = getSelectedSchoolIndices().length;
-  const countEl = document.getElementById("selectedSchoolsCount");
-  const unitEl = document.getElementById("selectedSchoolsUnit");
-  const hintEl = document.getElementById("selectedSchoolsTotalHint");
-  if (countEl) countEl.textContent = String(selected);
-  if (unitEl) unitEl.textContent = selected === 1 ? "school" : "schools";
-  if (hintEl) {
-    hintEl.textContent =
+  const countElement = document.getElementById("selectedSchoolsCount");
+  const unitElement = document.getElementById("selectedSchoolsUnit");
+  const totalHintElement = document.getElementById("selectedSchoolsTotalHint");
+  if (countElement) countElement.textContent = String(selected);
+  if (unitElement) unitElement.textContent = selected === 1 ? "school" : "schools";
+  if (totalHintElement) {
+    totalHintElement.textContent =
       state.schools.length > 0 ? ` (of ${state.schools.length} loaded)` : "";
   }
   updateGenerateButtonState();
@@ -295,10 +306,11 @@ function syncSelectedSchoolsCount() {
 function updateGenerateButtonState() {
   const selectedCount = getSelectedSchoolIndices().length;
   const enabledTemplatesCount = getOrderedTemplates({ includeDisabledGroups: false }).length;
-  const btn = document.getElementById("generateBtn");
+  const generateButton = document.getElementById("generateBtn");
   const label = document.getElementById("generateBtnLabel");
 
-  btn.disabled = state.isGenerating || selectedCount === 0 || enabledTemplatesCount === 0;
+  generateButton.disabled =
+    state.isGenerating || selectedCount === 0 || enabledTemplatesCount === 0;
   if (selectedCount > 0 && enabledTemplatesCount > 0) {
     const baseCount = selectedCount * enabledTemplatesCount;
     if (state.outputFormat === "both") {
@@ -317,24 +329,24 @@ function updateGenerateButtonState() {
 function clearGeneratedOutputs() {
   state.generatedSchools = [];
   state.allZipBlob = null;
-  const outputSec = document.getElementById("outputSection");
+  const outputSectionElement = document.getElementById("outputSection");
   const folderBanner = document.getElementById("folderSaveBanner");
   const outputList = document.getElementById("outputSchoolsList");
-  if (outputSec) outputSec.classList.add("hidden");
+  if (outputSectionElement) outputSectionElement.classList.add("hidden");
   if (folderBanner) folderBanner.classList.add("hidden");
   if (outputList) outputList.innerHTML = "";
 }
 
 function syncDefaultActionButtons() {
   const manifest = getDefaultManifest();
-  const templatesBtn = document.getElementById("loadDefaultTemplatesBtn");
+  const defaultTemplatesButton = document.getElementById("loadDefaultTemplatesBtn");
 
-  if (templatesBtn) {
+  if (defaultTemplatesButton) {
     const showTemplates =
       Boolean(manifest) &&
       (state.templates.size === 0 || state.defaults.templatesLoadedByUser) &&
       !state.defaults.loadingTemplates;
-    templatesBtn.classList.toggle("hidden", !showTemplates);
+    defaultTemplatesButton.classList.toggle("hidden", !showTemplates);
   }
 }
 
@@ -364,22 +376,22 @@ function renderExcelLoadStatus(fileName, selectedSheetName, schoolCount, missing
   }
 }
 
-function renderFileGroupListHtml(filesWithIndices, sIdx) {
+function renderFileGroupListHtml(filesWithIndices, schoolOutputIndex) {
   return `
     <ul class="file-list">
       ${filesWithIndices
         .map(
-          ({ f, fIdx }) => `
+          ({ file: generatedFile, fileIndex }) => `
           <li class="file-row">
             <div class="file-row-info">
-              <span class="ext-badge ext-${escapeHtml(f.ext || "docx")}">${escapeHtml((f.ext || "docx").toUpperCase())}</span>
-              <span class="file-row-name" title="${escapeHtml(f.relPath)}">${escapeHtml(f.name)}</span>
+              <span class="ext-badge ext-${escapeHtml(generatedFile.ext || "docx")}">${escapeHtml((generatedFile.ext || "docx").toUpperCase())}</span>
+              <span class="file-row-name" title="${escapeHtml(generatedFile.relPath)}">${escapeHtml(generatedFile.name)}</span>
             </div>
             <div class="file-row-actions">
-              <button type="button" class="btn btn-ghost btn-sm preview-generated-docx" data-sidx="${sIdx}" data-fidx="${fIdx}">
+              <button type="button" class="btn btn-ghost btn-sm preview-generated-docx" data-sidx="${schoolOutputIndex}" data-fidx="${fileIndex}">
                 Preview
               </button>
-              <button type="button" class="btn btn-ghost btn-sm download-single-docx" data-sidx="${sIdx}" data-fidx="${fIdx}">
+              <button type="button" class="btn btn-ghost btn-sm download-single-docx" data-sidx="${schoolOutputIndex}" data-fidx="${fileIndex}">
                 Download
               </button>
             </div>
@@ -392,13 +404,17 @@ function renderFileGroupListHtml(filesWithIndices, sIdx) {
 }
 
 function renderOutputSection() {
-  const summaryEl = document.getElementById("outputSummaryText");
-  const listEl = document.getElementById("outputSchoolsList");
-  const saveFolderBtn = document.getElementById("saveToFolderBtn");
+  const summaryElement = document.getElementById("outputSummaryText");
+  const listElement = document.getElementById("outputSchoolsList");
+  const saveFolderButton = document.getElementById("saveToFolderBtn");
 
-  const totalFiles = state.generatedSchools.reduce((sum, s) => sum + s.files.length, 0);
+  const totalFiles = state.generatedSchools.reduce(
+    (sum, generatedSchool) => sum + generatedSchool.files.length,
+    0
+  );
   const docxCount = state.generatedSchools.reduce(
-    (sum, s) => sum + s.files.filter((f) => f.ext !== "pdf").length,
+    (sum, generatedSchool) =>
+      sum + generatedSchool.files.filter((generatedFile) => generatedFile.ext !== "pdf").length,
     0
   );
   const pdfCount = totalFiles - docxCount;
@@ -407,43 +423,48 @@ function renderOutputSection() {
   if (docxCount > 0) breakdownParts.push(`${docxCount} Word (.docx)`);
   if (pdfCount > 0) breakdownParts.push(`${pdfCount} PDF (.pdf)`);
 
-  summaryEl.textContent = `Generated ${totalFiles} file${totalFiles === 1 ? "" : "s"} (${breakdownParts.join(" + ")}) organized into ${state.generatedSchools.length} school folder${state.generatedSchools.length === 1 ? "" : "s"}.`;
+  summaryElement.textContent = `Generated ${totalFiles} file${totalFiles === 1 ? "" : "s"} (${breakdownParts.join(" + ")}) organized into ${state.generatedSchools.length} school folder${state.generatedSchools.length === 1 ? "" : "s"}.`;
 
   if (typeof window.showDirectoryPicker === "function") {
-    saveFolderBtn.classList.remove("hidden");
+    saveFolderButton.classList.remove("hidden");
   }
 
-  listEl.innerHTML = state.generatedSchools
-    .map((school, sIdx) => {
-      const indexedFiles = school.files.map((f, fIdx) => ({ f, fIdx }));
-      const rootFiles = indexedFiles.filter(({ f }) => !f.subfolder);
-      const secFiles = indexedFiles.filter(({ f }) => f.subfolder === "Secretary Emails");
+  listElement.innerHTML = state.generatedSchools
+    .map((generatedSchool, schoolOutputIndex) => {
+      const indexedFiles = generatedSchool.files.map((generatedFile, fileIndex) => ({
+        file: generatedFile,
+        fileIndex,
+      }));
+      const rootFiles = indexedFiles.filter(({ file: generatedFile }) => !generatedFile.subfolder);
+      const secretaryFiles = indexedFiles.filter(
+        ({ file: generatedFile }) => generatedFile.subfolder === "Secretary Emails"
+      );
 
       return `
         <div class="school-output-card">
           <div class="school-output-header">
             <div class="school-output-title">
               <span class="folder-icon" aria-hidden="true">📁</span>
-              <span>${escapeHtml(school.folderName)}</span>
-              <span class="count-pill">${school.files.length} files</span>
+              <span>${escapeHtml(generatedSchool.folderName)}</span>
+              <span class="count-pill">${generatedSchool.files.length} files</span>
             </div>
-            <button type="button" class="btn btn-secondary btn-sm download-school-zip" data-sidx="${sIdx}">
+            <button type="button" class="btn btn-secondary btn-sm download-school-zip" data-sidx="${schoolOutputIndex}">
               Download School .zip
             </button>
           </div>
 
-          ${rootFiles.length > 0 ? renderFileGroupListHtml(rootFiles, sIdx) : ""}
+          ${rootFiles.length > 0 ? renderFileGroupListHtml(rootFiles, schoolOutputIndex) : ""}
 
           ${
-            secFiles.length > 0
+            secretaryFiles.length > 0
               ? `
               <div class="subfolder-output-block">
                 <div class="subfolder-output-header">
                   <span class="folder-icon" aria-hidden="true">📂</span>
                   <span>Secretary Emails/</span>
-                  <span class="count-pill">${secFiles.length} files</span>
+                  <span class="count-pill">${secretaryFiles.length} files</span>
                 </div>
-                ${renderFileGroupListHtml(secFiles, sIdx)}
+                ${renderFileGroupListHtml(secretaryFiles, schoolOutputIndex)}
               </div>
             `
               : ""

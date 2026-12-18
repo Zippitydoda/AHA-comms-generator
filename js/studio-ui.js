@@ -27,32 +27,34 @@ function revokeActivePreviewBlobs() {
 }
 
 function setSyncStatus(mode, text) {
-  const wrap = document.getElementById("previewSyncStatus");
+  const statusWrapper = document.getElementById("previewSyncStatus");
   const label = document.getElementById("previewSyncLabel");
-  wrap.classList.remove("is-rendering", "is-error");
-  if (mode === "rendering") wrap.classList.add("is-rendering");
-  if (mode === "error") wrap.classList.add("is-error");
+  statusWrapper.classList.remove("is-rendering", "is-error");
+  if (mode === "rendering") statusWrapper.classList.add("is-rendering");
+  if (mode === "error") statusWrapper.classList.add("is-error");
   label.textContent = text;
 }
 
-function formatSchoolDropdownLabel(row, idx) {
-  const name = cleanStr(row["School Name"]) || `School ${idx + 1}`;
-  const modCount = row._modifiedCols ? row._modifiedCols.size : 0;
-  const suffix = modCount > 0 ? ` • (${modCount} edited)` : "";
+function formatSchoolDropdownLabel(row, schoolIndex) {
+  const name = cleanStr(row["School Name"]) || `School ${schoolIndex + 1}`;
+  const modifiedColumnCount = row._modifiedCols ? row._modifiedCols.size : 0;
+  const suffix = modifiedColumnCount > 0 ? ` • (${modifiedColumnCount} edited)` : "";
   return name + suffix;
 }
 
-function updateActiveSchoolDropdownLabel(idx) {
+function updateActiveSchoolDropdownLabel(schoolIndex) {
   const schoolSelect = document.getElementById("previewSchoolSelect");
-  const row = state.schools[idx];
+  const row = state.schools[schoolIndex];
   if (!schoolSelect || !row) return;
-  const opt =
-    Array.from(schoolSelect.options || []).find((o) => Number(o.value) === idx) ||
+  const matchingOption =
+    Array.from(schoolSelect.options || []).find(
+      (optionElement) => Number(optionElement.value) === schoolIndex
+    ) ||
     (typeof schoolSelect.querySelector === "function"
-      ? schoolSelect.querySelector(`option[value="${idx}"]`)
+      ? schoolSelect.querySelector(`option[value="${schoolIndex}"]`)
       : null);
-  if (opt) {
-    opt.textContent = formatSchoolDropdownLabel(row, idx);
+  if (matchingOption) {
+    matchingOption.textContent = formatSchoolDropdownLabel(row, schoolIndex);
   } else {
     syncSchoolDropdownOptions();
   }
@@ -83,25 +85,25 @@ function syncSchoolDropdownOptions() {
 
   schoolSelect.disabled = false;
   schoolSelect.innerHTML = selectedIndices
-    .map((idx) => {
-      const row = state.schools[idx];
-      return `<option value="${idx}" ${idx === state.preview.schoolIdx ? "selected" : ""}>${escapeHtml(formatSchoolDropdownLabel(row, idx))}</option>`;
+    .map((schoolIndex) => {
+      const row = state.schools[schoolIndex];
+      return `<option value="${schoolIndex}" ${schoolIndex === state.preview.schoolIdx ? "selected" : ""}>${escapeHtml(formatSchoolDropdownLabel(row, schoolIndex))}</option>`;
     })
     .join("");
 }
 
 function syncTemplateDropdownOptions() {
-  const tmplSelect = document.getElementById("previewTemplateSelect");
-  const prevBtn = document.getElementById("prevTemplateBtn");
-  const nextBtn = document.getElementById("nextTemplateBtn");
+  const templateSelectElement = document.getElementById("previewTemplateSelect");
+  const previousTemplateButton = document.getElementById("prevTemplateBtn");
+  const nextTemplateButton = document.getElementById("nextTemplateBtn");
 
   const allTemplates = getOrderedTemplates({ includeDisabledGroups: true });
   if (allTemplates.length === 0) {
     state.preview.templateId = "";
-    tmplSelect.disabled = true;
-    prevBtn.disabled = true;
-    nextBtn.disabled = true;
-    tmplSelect.innerHTML = `<option value="">Upload .docx templates first...</option>`;
+    templateSelectElement.disabled = true;
+    previousTemplateButton.disabled = true;
+    nextTemplateButton.disabled = true;
+    templateSelectElement.innerHTML = `<option value="">Upload .docx templates first...</option>`;
     return;
   }
 
@@ -116,63 +118,67 @@ function syncTemplateDropdownOptions() {
   ];
 
   const htmlGroups = [];
-  for (const g of groups) {
-    const items = allTemplates.filter((t) => t.category === g.key);
+  for (const templateGroup of groups) {
+    const items = allTemplates.filter(
+      (templateRecord) => templateRecord.category === templateGroup.key
+    );
     if (items.length === 0) continue;
-    const opts = items
+    const optionsHtml = items
       .map(
-        (t) =>
-          `<option value="${escapeHtml(t.id)}" ${t.id === state.preview.templateId ? "selected" : ""}>${escapeHtml(t.name)}</option>`
+        (templateRecord) =>
+          `<option value="${escapeHtml(templateRecord.id)}" ${templateRecord.id === state.preview.templateId ? "selected" : ""}>${escapeHtml(templateRecord.name)}</option>`
       )
       .join("");
-    htmlGroups.push(`<optgroup label="${escapeHtml(g.label)}">${opts}</optgroup>`);
+    htmlGroups.push(`<optgroup label="${escapeHtml(templateGroup.label)}">${optionsHtml}</optgroup>`);
   }
 
-  tmplSelect.disabled = false;
-  tmplSelect.innerHTML = htmlGroups.join("");
-  prevBtn.disabled = allTemplates.length <= 1;
-  nextBtn.disabled = allTemplates.length <= 1;
+  templateSelectElement.disabled = false;
+  templateSelectElement.innerHTML = htmlGroups.join("");
+  previousTemplateButton.disabled = allTemplates.length <= 1;
+  nextTemplateButton.disabled = allTemplates.length <= 1;
 }
 
 function populateEditorInputsList(inputs, row) {
   if (!row) {
-    inputs.forEach((inp) => {
-      inp.value = "";
-      inp.disabled = true;
-      inp.closest(".editor-field")?.classList.remove("is-modified");
+    inputs.forEach((inputElement) => {
+      inputElement.value = "";
+      inputElement.disabled = true;
+      inputElement.closest(".editor-field")?.classList.remove("is-modified");
     });
     return;
   }
 
-  inputs.forEach((inp) => {
-    inp.disabled = false;
-    const col = inp.getAttribute("data-col");
-    const isDate = inp.getAttribute("data-kind") === "date";
-    inp.value = isDate ? toIsoDateInputValue(row[col]) : cleanStr(row[col]);
-    inp.closest(".editor-field")?.classList.toggle("is-modified", row._modifiedCols.has(col));
+  inputs.forEach((inputElement) => {
+    inputElement.disabled = false;
+    const columnName = inputElement.getAttribute("data-col");
+    const isDate = inputElement.getAttribute("data-kind") === "date";
+    inputElement.value = isDate ? toIsoDateInputValue(row[columnName]) : cleanStr(row[columnName]);
+    inputElement
+      .closest(".editor-field")
+      ?.classList.toggle("is-modified", row._modifiedCols.has(columnName));
   });
 }
 
 function populateEditorInputsForActiveSchool() {
   const row = getActivePreviewSchool();
   const hasActiveSchool = Boolean(row);
-  const noticeEl = document.getElementById("editorNoSchoolNotice");
+  const noticeElement = document.getElementById("editorNoSchoolNotice");
   const fieldsContainer = document.getElementById("editorFieldsContainer");
-  const modBadge = document.getElementById("editorModifiedBadge");
-  const resetBtn = document.getElementById("resetSchoolBtn");
+  const modifiedBadgeElement = document.getElementById("editorModifiedBadge");
+  const resetButton = document.getElementById("resetSchoolBtn");
 
-  noticeEl.classList.toggle("hidden", hasActiveSchool);
+  noticeElement.classList.toggle("hidden", hasActiveSchool);
   fieldsContainer.classList.toggle("editor-disabled", !hasActiveSchool);
 
   const inputs = fieldsContainer.querySelectorAll("[data-col]");
   if (!hasActiveSchool) {
-    noticeEl.innerHTML =
+    noticeElement.innerHTML =
       state.schools.length > 0
         ? `Previewing unmerged template. Search and add a <strong>school above</strong> to merge and edit fields live.`
         : `Previewing unmerged template. Load your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> to edit school fields live.`;
     populateEditorInputsList(inputs, null);
-    modBadge.classList.add("hidden");
-    resetBtn.classList.add("hidden");
+    modifiedBadgeElement.classList.add("hidden");
+    resetButton.classList.add("hidden");
     return;
   }
 
@@ -181,110 +187,110 @@ function populateEditorInputsForActiveSchool() {
 }
 
 function updateEditorModifiedSummary(row) {
-  const modBadge = document.getElementById("editorModifiedBadge");
-  const resetBtn = document.getElementById("resetSchoolBtn");
-  const modCount = row && row._modifiedCols ? row._modifiedCols.size : 0;
+  const modifiedBadgeElement = document.getElementById("editorModifiedBadge");
+  const resetButton = document.getElementById("resetSchoolBtn");
+  const modifiedColumnCount = row && row._modifiedCols ? row._modifiedCols.size : 0;
 
-  if (modCount > 0) {
-    modBadge.textContent = `${modCount} edited`;
-    modBadge.classList.remove("hidden");
-    resetBtn.classList.remove("hidden");
+  if (modifiedColumnCount > 0) {
+    modifiedBadgeElement.textContent = `${modifiedColumnCount} edited`;
+    modifiedBadgeElement.classList.remove("hidden");
+    resetButton.classList.remove("hidden");
   } else {
-    modBadge.classList.add("hidden");
-    resetBtn.classList.add("hidden");
+    modifiedBadgeElement.classList.add("hidden");
+    resetButton.classList.add("hidden");
   }
 }
 
 function updateStudioPathBar() {
   const pathBar = document.getElementById("studioPathBar");
   const pathText = document.getElementById("previewOutputPathText");
-  const dlBtn = document.getElementById("downloadSinglePreviewBtn");
-  const dlPdfBtn = document.getElementById("downloadSinglePreviewPdfBtn");
+  const downloadDocxButton = document.getElementById("downloadSinglePreviewBtn");
+  const downloadPdfButton = document.getElementById("downloadSinglePreviewPdfBtn");
 
-  const tmpl = state.templates.get(state.preview.templateId);
-  if (!tmpl) {
+  const activeTemplate = state.templates.get(state.preview.templateId);
+  if (!activeTemplate) {
     pathBar.classList.add("hidden");
-    dlBtn.disabled = true;
-    dlPdfBtn.disabled = true;
+    downloadDocxButton.disabled = true;
+    downloadPdfButton.disabled = true;
     return;
   }
 
   pathBar.classList.remove("hidden");
-  dlBtn.disabled = false;
-  dlPdfBtn.disabled = false;
+  downloadDocxButton.disabled = false;
+  downloadPdfButton.disabled = false;
 
   const row = getActivePreviewSchool();
   const mergeInfo = row ? buildReplacements(row, state.excelDateColumns) : null;
-  const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
+  const outputSpec = resolveOutputFileSpec(activeTemplate, row, mergeInfo);
   if (state.outputFormat === "pdf") {
-    pathText.textContent = spec.pdfFullRelPath;
+    pathText.textContent = outputSpec.pdfFullRelPath;
   } else if (state.outputFormat === "both") {
-    pathText.textContent = `${spec.fullRelPath}  +  .pdf`;
+    pathText.textContent = `${outputSpec.fullRelPath}  +  .pdf`;
   } else {
-    pathText.textContent = spec.fullRelPath;
+    pathText.textContent = outputSpec.fullRelPath;
   }
 }
 
 function renderExtraEditorFieldsForActiveTemplate(analysis) {
-  const groupEl = document.getElementById("extraMergeFieldsGroup");
-  const listEl = document.getElementById("extraMergeFieldsList");
-  if (!groupEl || !listEl) return;
+  const extraGroupElement = document.getElementById("extraMergeFieldsGroup");
+  const listElement = document.getElementById("extraMergeFieldsList");
+  if (!extraGroupElement || !listElement) return;
 
-  const extraByCol = new Map();
+  const extraFieldsByColumn = new Map();
   for (const item of (analysis && analysis.matched) || []) {
-    if (item.isExtra && !extraByCol.has(item.col)) {
-      extraByCol.set(item.col, item);
+    if (item.isExtra && !extraFieldsByColumn.has(item.col)) {
+      extraFieldsByColumn.set(item.col, item);
     }
   }
 
-  if (extraByCol.size === 0) {
-    groupEl.classList.add("hidden");
-    listEl.innerHTML = "";
+  if (extraFieldsByColumn.size === 0) {
+    extraGroupElement.classList.add("hidden");
+    listElement.innerHTML = "";
     return;
   }
 
   const htmlParts = [];
-  for (const { col, token, isDate } of extraByCol.values()) {
-    const escapedCol = escapeHtml(col);
+  for (const { col, token, isDate } of extraFieldsByColumn.values()) {
+    const escapedColumnName = escapeHtml(col);
     const escapedToken = escapeHtml(token);
     if (isDate) {
       htmlParts.push(
-        `<label class="editor-field"><span>${escapedCol} <code>${escapedToken}</code></span><input type="date" data-col="${escapedCol}" data-kind="date" /></label>`
+        `<label class="editor-field"><span>${escapedColumnName} <code>${escapedToken}</code></span><input type="date" data-col="${escapedColumnName}" data-kind="date" /></label>`
       );
     } else {
       htmlParts.push(
-        `<label class="editor-field"><span>${escapedCol} <code>${escapedToken}</code></span><input type="text" data-col="${escapedCol}" placeholder="${escapedCol}" /></label>`
+        `<label class="editor-field"><span>${escapedColumnName} <code>${escapedToken}</code></span><input type="text" data-col="${escapedColumnName}" placeholder="${escapedColumnName}" /></label>`
       );
     }
   }
 
-  listEl.innerHTML = htmlParts.join("");
-  groupEl.classList.remove("hidden");
+  listElement.innerHTML = htmlParts.join("");
+  extraGroupElement.classList.remove("hidden");
   const row = getActivePreviewSchool();
-  populateEditorInputsList(listEl.querySelectorAll("[data-col]"), row);
+  populateEditorInputsList(listElement.querySelectorAll("[data-col]"), row);
 }
 
 async function updateStudioMergeFieldsBar() {
-  const barEl = document.getElementById("studioMergeFieldsBar");
-  const listEl = document.getElementById("studioMergeFieldsList");
-  const extraGroupEl = document.getElementById("extraMergeFieldsGroup");
-  const extraListEl = document.getElementById("extraMergeFieldsList");
-  if (!barEl || !listEl) return;
+  const mergeFieldsBarElement = document.getElementById("studioMergeFieldsBar");
+  const listElement = document.getElementById("studioMergeFieldsList");
+  const extraGroupElement = document.getElementById("extraMergeFieldsGroup");
+  const extraFieldsListElement = document.getElementById("extraMergeFieldsList");
+  if (!mergeFieldsBarElement || !listElement) return;
 
-  const tmpl = state.templates.get(state.preview.templateId);
-  if (!tmpl) {
-    barEl.classList.add("hidden");
-    listEl.innerHTML = "";
-    if (extraGroupEl) extraGroupEl.classList.add("hidden");
-    if (extraListEl) extraListEl.innerHTML = "";
+  const activeTemplate = state.templates.get(state.preview.templateId);
+  if (!activeTemplate) {
+    mergeFieldsBarElement.classList.add("hidden");
+    listElement.innerHTML = "";
+    if (extraGroupElement) extraGroupElement.classList.add("hidden");
+    if (extraFieldsListElement) extraFieldsListElement.innerHTML = "";
     return;
   }
 
-  let placeholders = tmpl.placeholders;
-  let hyperlinkFlags = tmpl.hyperlinkFlags;
+  let placeholders = activeTemplate.placeholders;
+  let hyperlinkFlags = activeTemplate.hyperlinkFlags;
   if (!Array.isArray(placeholders) || !hyperlinkFlags) {
     try {
-      const cache = await getOrCreateTemplateCache(tmpl);
+      const cache = await getOrCreateTemplateCache(activeTemplate);
       placeholders = (cache && cache.placeholders) || [];
       hyperlinkFlags = (cache && cache.hyperlinkFlags) || {
         hasFriendlyUrlLink: false,
@@ -298,17 +304,17 @@ async function updateStudioMergeFieldsBar() {
         hasDriveFolderLink: false,
       };
     }
-    if (state.preview.templateId !== tmpl.id) return;
+    if (state.preview.templateId !== activeTemplate.id) return;
   }
 
-  barEl.classList.remove("hidden");
+  mergeFieldsBarElement.classList.remove("hidden");
 
   const hasAnyLinkPlaceholder = Boolean(
     hyperlinkFlags.hasFriendlyUrlLink || hyperlinkFlags.hasDriveFolderLink
   );
 
   if (placeholders.length === 0 && !hasAnyLinkPlaceholder) {
-    listEl.innerHTML =
+    listElement.innerHTML =
       `<span class="merge-bar-empty">No <code>{{...}}</code> text placeholders in this template</span>`;
     renderExtraEditorFieldsForActiveTemplate({ matched: [], unmatched: [] });
     return;
@@ -317,8 +323,8 @@ async function updateStudioMergeFieldsBar() {
   const hasExcel = state.schools.length > 0 || state.excelColumns.length > 0;
   if (!hasExcel) {
     const neutralPills = placeholders.map(
-      (tok) =>
-        `<span class="merge-pill merge-pill-neutral"><code>${escapeHtml(tok)}</code></span>`
+      (placeholderToken) =>
+        `<span class="merge-pill merge-pill-neutral"><code>${escapeHtml(placeholderToken)}</code></span>`
     );
     for (const spec of STUDIO_HYPERLINK_PILL_SPECS) {
       if (hyperlinkFlags[spec.flagKey]) {
@@ -327,7 +333,7 @@ async function updateStudioMergeFieldsBar() {
         );
       }
     }
-    listEl.innerHTML = `${neutralPills.join("")}<span class="merge-bar-empty">Load Excel to match</span>`;
+    listElement.innerHTML = `${neutralPills.join("")}<span class="merge-bar-empty">Load Excel to match</span>`;
     renderExtraEditorFieldsForActiveTemplate({ matched: [], unmatched: [] });
     return;
   }
@@ -341,14 +347,14 @@ async function updateStudioMergeFieldsBar() {
   );
 
   const pills = [];
-  for (const m of analysis.matched) {
+  for (const matchedField of analysis.matched) {
     pills.push(
-      `<span class="merge-pill merge-pill-matched" title="Matched to Excel column: ${escapeHtml(m.col)}">✓ <code>${escapeHtml(m.token)}</code></span>`
+      `<span class="merge-pill merge-pill-matched" title="Matched to Excel column: ${escapeHtml(matchedField.col)}">✓ <code>${escapeHtml(matchedField.token)}</code></span>`
     );
   }
-  for (const u of analysis.unmatched) {
+  for (const unmatchedField of analysis.unmatched) {
     pills.push(
-      `<span class="merge-pill merge-pill-unmatched" title="No matching Excel column found — left untouched in output">⚠ <code>${escapeHtml(u.token)}</code> (no Excel match)</span>`
+      `<span class="merge-pill merge-pill-unmatched" title="No matching Excel column found — left untouched in output">⚠ <code>${escapeHtml(unmatchedField.token)}</code> (no Excel match)</span>`
     );
   }
   for (const spec of STUDIO_HYPERLINK_PILL_SPECS) {
@@ -360,7 +366,7 @@ async function updateStudioMergeFieldsBar() {
         : `<span class="merge-pill merge-pill-unmatched" title="${escapeHtml(spec.col)} is blank for this school — ${escapeHtml(spec.placeholderUrl)} left unchanged">⚠ <code>${escapeHtml(spec.label)}</code> (blank)</span>`
     );
   }
-  listEl.innerHTML = pills.join("");
+  listElement.innerHTML = pills.join("");
   renderExtraEditorFieldsForActiveTemplate(analysis);
 }
 
@@ -490,13 +496,13 @@ function getPreviewStageContainers() {
 }
 
 async function renderLivePreviewNow() {
-  const tmpl = state.templates.get(state.preview.templateId);
+  const activeTemplate = state.templates.get(state.preview.templateId);
   const { docPane, fontStyleEl, styleEl, renderEl } = getPreviewStageContainers();
 
-  if (!tmpl || typeof window.docx === "undefined") return;
+  if (!activeTemplate || typeof window.docx === "undefined") return;
 
-  const seq = ++state.preview.renderSeq;
-  const sameTemplate = state.preview.lastRenderedTemplateId === tmpl.id;
+  const renderSequence = ++state.preview.renderSeq;
+  const sameTemplate = state.preview.lastRenderedTemplateId === activeTemplate.id;
   const savedScrollTop = sameTemplate ? docPane.scrollTop : 0;
 
   setSyncStatus("rendering", "Rendering Word preview...");
@@ -506,16 +512,16 @@ async function renderLivePreviewNow() {
     let docBytes;
     if (row) {
       const mergeInfo = buildReplacements(row, state.excelDateColumns);
-      const cachedTemplate = await getOrCreateTemplateCache(tmpl);
-      docBytes = await generateMergedDocx(tmpl.buf, mergeInfo, {
+      const cachedTemplate = await getOrCreateTemplateCache(activeTemplate);
+      docBytes = await generateMergedDocx(activeTemplate.buf, mergeInfo, {
         previewFast: true,
         cachedTemplate,
       });
     } else {
-      docBytes = tmpl.buf;
+      docBytes = activeTemplate.buf;
     }
 
-    if (seq !== state.preview.renderSeq) return;
+    if (renderSequence !== state.preview.renderSeq) return;
 
     // Render into off-DOM staging containers first so swapping is flicker-free
     const stagingBody = document.createElement("div");
@@ -532,28 +538,28 @@ async function renderLivePreviewNow() {
       renderFooters: true,
     });
 
-    if (seq !== state.preview.renderSeq) {
+    if (renderSequence !== state.preview.renderSeq) {
       // Discard stale render's blob URLs immediately
-      collectBlobUrlsFromContainers(stagingBody, stagingStyle).forEach((u) => {
+      collectBlobUrlsFromContainers(stagingBody, stagingStyle).forEach((blobUrl) => {
         try {
-          URL.revokeObjectURL(u);
+          URL.revokeObjectURL(blobUrl);
         } catch (_) {}
       });
       return;
     }
 
     // Enhance hyperlinks inside rendered preview so they open safely in a new tab
-    stagingBody.querySelectorAll("a[href]").forEach((a) => {
-      const href = (a.getAttribute("href") || "").trim();
+    stagingBody.querySelectorAll("a[href]").forEach((anchorElement) => {
+      const href = (anchorElement.getAttribute("href") || "").trim();
       if (!isSafePreviewHref(href)) {
-        a.removeAttribute("href");
-        a.removeAttribute("target");
-        a.removeAttribute("title");
+        anchorElement.removeAttribute("href");
+        anchorElement.removeAttribute("target");
+        anchorElement.removeAttribute("title");
         return;
       }
-      a.setAttribute("target", "_blank");
-      a.setAttribute("rel", "noopener noreferrer");
-      a.setAttribute("title", `Opens: ${href}`);
+      anchorElement.setAttribute("target", "_blank");
+      anchorElement.setAttribute("rel", "noopener noreferrer");
+      anchorElement.setAttribute("title", `Opens: ${href}`);
     });
 
     // Hoist @font-face rules to light DOM because browsers ignore @font-face inside Shadow DOM
@@ -577,49 +583,51 @@ async function renderLivePreviewNow() {
     }
     renderEl.replaceChildren(...stagingBody.childNodes);
     state.preview.activeBlobUrls = collectBlobUrlsFromContainers(renderEl, styleEl, fontStyleEl);
-    state.preview.lastRenderedTemplateId = tmpl.id;
+    state.preview.lastRenderedTemplateId = activeTemplate.id;
 
     docPane.scrollTop = savedScrollTop;
     setSyncStatus("ok", row ? "Live merged preview up to date" : "Showing raw template");
   } catch (err) {
-    if (seq !== state.preview.renderSeq) return;
+    if (renderSequence !== state.preview.renderSeq) return;
     console.error("Live preview render failed:", err);
     setSyncStatus("error", `Preview error: ${err.message || err}`);
   }
 }
 
-function handleInlineEditorInput(inputEl) {
+function handleInlineEditorInput(inputElement) {
   const row = getActivePreviewSchool();
   if (!row) return;
 
-  const col = inputEl.getAttribute("data-col");
-  const isDate = inputEl.getAttribute("data-kind") === "date";
-  const rawVal = inputEl.value;
+  const columnName = inputElement.getAttribute("data-col");
+  const isDate = inputElement.getAttribute("data-kind") === "date";
+  const rawValue = inputElement.value;
 
   if (isDate) {
-    const origIso = toIsoDateInputValue(row._original[col]);
-    const nextIso = rawVal.trim();
-    if (nextIso === origIso) {
-      row[col] = row._original[col];
-      row._modifiedCols.delete(col);
+    const originalIsoDate = toIsoDateInputValue(row._original[columnName]);
+    const nextIsoDate = rawValue.trim();
+    if (nextIsoDate === originalIsoDate) {
+      row[columnName] = row._original[columnName];
+      row._modifiedCols.delete(columnName);
     } else {
-      row[col] = nextIso || null;
-      row._modifiedCols.add(col);
+      row[columnName] = nextIsoDate || null;
+      row._modifiedCols.add(columnName);
     }
   } else {
-    const origStr = cleanStr(row._original[col]);
-    const nextStr = cleanStr(rawVal);
-    if (nextStr === origStr) {
-      row[col] = row._original[col];
-      row._modifiedCols.delete(col);
+    const originalText = cleanStr(row._original[columnName]);
+    const nextText = cleanStr(rawValue);
+    if (nextText === originalText) {
+      row[columnName] = row._original[columnName];
+      row._modifiedCols.delete(columnName);
     } else {
-      row[col] = rawVal;
-      row._modifiedCols.add(col);
+      row[columnName] = rawValue;
+      row._modifiedCols.add(columnName);
     }
   }
 
   clearGeneratedOutputs();
-  inputEl.closest(".editor-field")?.classList.toggle("is-modified", row._modifiedCols.has(col));
+  inputElement
+    .closest(".editor-field")
+    ?.classList.toggle("is-modified", row._modifiedCols.has(columnName));
   updateEditorModifiedSummary(row);
   refreshSingleSchoolTableRow(state.preview.schoolIdx);
   updateActiveSchoolDropdownLabel(state.preview.schoolIdx);
@@ -634,8 +642,8 @@ function resetActiveSchoolOverrides() {
   const row = getActivePreviewSchool();
   if (!row || !row._original) return;
 
-  for (const col of Array.from(row._modifiedCols)) {
-    row[col] = row._original[col];
+  for (const columnName of Array.from(row._modifiedCols)) {
+    row[columnName] = row._original[columnName];
   }
   row._modifiedCols.clear();
 
@@ -650,14 +658,14 @@ function resetActiveSchoolOverrides() {
   }
 }
 
-function openStudioForSchoolAndTemplate(schoolIdx, templateId = null) {
+function openStudioForSchoolAndTemplate(schoolIndex, templateId = null) {
   if (
-    typeof schoolIdx === "number" &&
-    schoolIdx >= 0 &&
-    schoolIdx < state.schools.length &&
-    state.schools[schoolIdx]?._selected
+    typeof schoolIndex === "number" &&
+    schoolIndex >= 0 &&
+    schoolIndex < state.schools.length &&
+    state.schools[schoolIndex]?._selected
   ) {
-    state.preview.schoolIdx = schoolIdx;
+    state.preview.schoolIdx = schoolIndex;
   }
   if (templateId && state.templates.has(templateId)) {
     state.preview.templateId = templateId;

@@ -4,47 +4,52 @@ const PDF_MIME = "application/pdf";
 const LETTER_WIDTH_PT = 612;
 const LETTER_HEIGHT_PT = 792;
 const PDF_BOTTOM_MARGIN_PT = 44;
-const PDF_CONT_TOP_MARGIN_PT = 40;
+const PDF_CONTINUATION_TOP_MARGIN_PT = 40;
 const PDF_RENDER_SCALE = 2;
 const MAX_CANVAS_HEIGHT_PX = 16384;
 const PDF_JPEG_QUALITY = 0.92;
 
-function computeSafePageSlices(sec, secRect, fullPagePx) {
-  const secHeightPx = Math.max(1, Math.ceil(sec.scrollHeight || secRect.height || fullPagePx));
-  if (secHeightPx <= fullPagePx + 12) {
-    return [{ startY: 0, endY: secHeightPx, topPadPt: 0 }];
+function computeSafePageSlices(sectionElement, sectionRect, fullPageHeightPx) {
+  const sectionHeightPx = Math.max(
+    1,
+    Math.ceil(sectionElement.scrollHeight || sectionRect.height || fullPageHeightPx)
+  );
+  if (sectionHeightPx <= fullPageHeightPx + 12) {
+    return [{ startY: 0, endY: sectionHeightPx, topPadPt: 0 }];
   }
 
   // Collect vertical intervals of individual text lines and images so page breaks never cut through them
   const atomicRanges = [];
-  sec.querySelectorAll("img, span").forEach((el) => {
-    for (const r of Array.from(el.getClientRects())) {
-      if (r.height > 1 && r.width > 1) {
+  sectionElement.querySelectorAll("img, span").forEach((element) => {
+    for (const clientRect of Array.from(element.getClientRects())) {
+      if (clientRect.height > 1 && clientRect.width > 1) {
         atomicRanges.push({
-          top: r.top - secRect.top,
-          bottom: r.bottom - secRect.top,
+          top: clientRect.top - sectionRect.top,
+          bottom: clientRect.bottom - sectionRect.top,
         });
       }
     }
   });
 
-  const bottomMarginPx = Math.round(fullPagePx * (PDF_BOTTOM_MARGIN_PT / LETTER_HEIGHT_PT));
-  const contTopMarginPx = Math.round(fullPagePx * (PDF_CONT_TOP_MARGIN_PT / LETTER_HEIGHT_PT));
+  const bottomMarginPx = Math.round(fullPageHeightPx * (PDF_BOTTOM_MARGIN_PT / LETTER_HEIGHT_PT));
+  const continuationTopMarginPx = Math.round(
+    fullPageHeightPx * (PDF_CONTINUATION_TOP_MARGIN_PT / LETTER_HEIGHT_PT)
+  );
 
   const slices = [];
-  let curY = 0;
+  let currentY = 0;
   let pageIndex = 0;
 
-  while (curY < secHeightPx - 6) {
-    const topPadPt = pageIndex === 0 ? 0 : PDF_CONT_TOP_MARGIN_PT;
+  while (currentY < sectionHeightPx - 6) {
+    const topPadPt = pageIndex === 0 ? 0 : PDF_CONTINUATION_TOP_MARGIN_PT;
     const maxSlicePx =
       pageIndex === 0
-        ? fullPagePx - bottomMarginPx
-        : fullPagePx - contTopMarginPx - bottomMarginPx;
+        ? fullPageHeightPx - bottomMarginPx
+        : fullPageHeightPx - continuationTopMarginPx - bottomMarginPx;
 
-    let targetEnd = curY + maxSlicePx;
-    if (targetEnd >= secHeightPx - 6) {
-      slices.push({ startY: curY, endY: secHeightPx, topPadPt });
+    let targetEnd = currentY + maxSlicePx;
+    if (targetEnd >= sectionHeightPx - 6) {
+      slices.push({ startY: currentY, endY: sectionHeightPx, topPadPt });
       break;
     }
 
@@ -57,7 +62,7 @@ function computeSafePageSlices(sec, secRect, fullPagePx) {
         const itemHeight = item.bottom - item.top;
         if (
           itemHeight < maxSlicePx * 0.82 &&
-          item.top > curY + 24 &&
+          item.top > currentY + 24 &&
           item.top < safeEnd &&
           item.bottom > safeEnd - 2
         ) {
@@ -70,12 +75,12 @@ function computeSafePageSlices(sec, secRect, fullPagePx) {
       }
     }
 
-    if (safeEnd <= curY + 24) {
+    if (safeEnd <= currentY + 24) {
       safeEnd = targetEnd;
     }
 
-    slices.push({ startY: curY, endY: safeEnd, topPadPt });
-    curY = safeEnd;
+    slices.push({ startY: currentY, endY: safeEnd, topPadPt });
+    currentY = safeEnd;
     pageIndex++;
   }
 
@@ -83,37 +88,37 @@ function computeSafePageSlices(sec, secRect, fullPagePx) {
 }
 
 async function waitForImagesDecoded(container) {
-  const imgs = Array.from(container.querySelectorAll("img"));
+  const imageElements = Array.from(container.querySelectorAll("img"));
   await Promise.all(
-    imgs.map(async (img) => {
-      if (!img.complete) {
+    imageElements.map(async (imageElement) => {
+      if (!imageElement.complete) {
         await new Promise((resolve) => {
-          img.addEventListener("load", resolve, { once: true });
-          img.addEventListener("error", resolve, { once: true });
+          imageElement.addEventListener("load", resolve, { once: true });
+          imageElement.addEventListener("error", resolve, { once: true });
         });
       }
-      if (typeof img.decode === "function") {
+      if (typeof imageElement.decode === "function") {
         try {
-          await img.decode();
+          await imageElement.decode();
         } catch (_) {}
       }
     })
   );
 }
 
-function collectSectionLinkRects(sec, secRect) {
+function collectSectionLinkRects(sectionElement, sectionRect) {
   const linkRects = [];
-  sec.querySelectorAll("a[href]").forEach((a) => {
-    const url = (a.getAttribute("href") || "").trim();
+  sectionElement.querySelectorAll("a[href]").forEach((anchorElement) => {
+    const url = (anchorElement.getAttribute("href") || "").trim();
     if (!url || url.startsWith("#") || !/^(https?:\/\/|mailto:)/i.test(url)) return;
-    for (const r of Array.from(a.getClientRects())) {
-      if (r.width > 0 && r.height > 0) {
+    for (const clientRect of Array.from(anchorElement.getClientRects())) {
+      if (clientRect.width > 0 && clientRect.height > 0) {
         linkRects.push({
           url,
-          xPx: r.left - secRect.left,
-          yPx: r.top - secRect.top,
-          wPx: r.width,
-          hPx: r.height,
+          xPx: clientRect.left - sectionRect.left,
+          yPx: clientRect.top - sectionRect.top,
+          wPx: clientRect.width,
+          hPx: clientRect.height,
         });
       }
     }
@@ -122,14 +127,14 @@ function collectSectionLinkRects(sec, secRect) {
 }
 
 async function renderDocxToOffscreenDom(renderBytes) {
-  const hostEl = document.createElement("div");
-  hostEl.style.cssText =
+  const hostElement = document.createElement("div");
+  hostElement.style.cssText =
     "position:fixed;left:-12000px;top:0;width:816px;background:#ffffff;color:#000000;z-index:-1;pointer-events:none;";
   const styleHost = document.createElement("div");
   const bodyHost = document.createElement("div");
-  hostEl.appendChild(styleHost);
-  hostEl.appendChild(bodyHost);
-  document.body.appendChild(hostEl);
+  hostElement.appendChild(styleHost);
+  hostElement.appendChild(bodyHost);
+  document.body.appendChild(hostElement);
 
   try {
     await window.docx.renderAsync(renderBytes, bodyHost, styleHost, {
@@ -147,10 +152,10 @@ async function renderDocxToOffscreenDom(renderBytes) {
     const sections = Array.from(bodyHost.querySelectorAll("section.docx"));
     const targetSections = sections.length > 0 ? sections : [bodyHost];
 
-    for (const sec of targetSections) {
-      sec.style.overflow = "visible";
-      sec.style.height = "auto";
-      sec.style.background = "#ffffff";
+    for (const sectionElement of targetSections) {
+      sectionElement.style.overflow = "visible";
+      sectionElement.style.height = "auto";
+      sectionElement.style.background = "#ffffff";
     }
 
     if (document.fonts && document.fonts.ready) {
@@ -160,39 +165,42 @@ async function renderDocxToOffscreenDom(renderBytes) {
     }
 
     await waitForImagesDecoded(bodyHost);
-    return { hostEl, styleHost, bodyHost, targetSections };
+    return { hostEl: hostElement, styleHost, bodyHost, targetSections };
   } catch (err) {
-    collectBlobUrlsFromContainers(bodyHost, styleHost).forEach((u) => {
+    collectBlobUrlsFromContainers(bodyHost, styleHost).forEach((blobUrl) => {
       try {
-        URL.revokeObjectURL(u);
+        URL.revokeObjectURL(blobUrl);
       } catch (_) {}
     });
-    hostEl.remove();
+    hostElement.remove();
     throw err;
   }
 }
 
-async function renderSectionToPdfPages(pdf, sec, isFirstPdfPage) {
-  const secRect = sec.getBoundingClientRect();
-  const secWidthPx = Math.max(1, Math.round(secRect.width || 816));
-  const secHeightPx = Math.max(1, Math.ceil(sec.scrollHeight || secRect.height || 1056));
-  const ptPerPx = LETTER_WIDTH_PT / secWidthPx;
-  const fullPagePx = Math.round(LETTER_HEIGHT_PT / ptPerPx);
-  const linkRects = collectSectionLinkRects(sec, secRect);
-  const slices = computeSafePageSlices(sec, secRect, fullPagePx);
+async function renderSectionToPdfPages(pdf, sectionElement, isFirstPdfPage) {
+  const sectionRect = sectionElement.getBoundingClientRect();
+  const sectionWidthPx = Math.max(1, Math.round(sectionRect.width || 816));
+  const sectionHeightPx = Math.max(
+    1,
+    Math.ceil(sectionElement.scrollHeight || sectionRect.height || 1056)
+  );
+  const pointsPerPixel = LETTER_WIDTH_PT / sectionWidthPx;
+  const fullPageHeightPx = Math.round(LETTER_HEIGHT_PT / pointsPerPixel);
+  const linkRects = collectSectionLinkRects(sectionElement, sectionRect);
+  const slices = computeSafePageSlices(sectionElement, sectionRect, fullPageHeightPx);
   const effectiveScale =
-    secHeightPx * PDF_RENDER_SCALE > MAX_CANVAS_HEIGHT_PX
-      ? Math.max(1, MAX_CANVAS_HEIGHT_PX / secHeightPx)
+    sectionHeightPx * PDF_RENDER_SCALE > MAX_CANVAS_HEIGHT_PX
+      ? Math.max(1, MAX_CANVAS_HEIGHT_PX / sectionHeightPx)
       : PDF_RENDER_SCALE;
 
-  const fullCanvas = await window.html2canvas(sec, {
+  const fullCanvas = await window.html2canvas(sectionElement, {
     scale: effectiveScale,
     backgroundColor: "#ffffff",
     useCORS: true,
     logging: false,
-    width: secWidthPx,
-    height: secHeightPx,
-    windowWidth: secWidthPx,
+    width: sectionWidthPx,
+    height: sectionHeightPx,
+    windowWidth: sectionWidthPx,
   });
   const sliceCanvas = document.createElement("canvas");
   let nextIsFirst = isFirstPdfPage;
@@ -205,7 +213,7 @@ async function renderSectionToPdfPages(pdf, sec, isFirstPdfPage) {
       }
       nextIsFirst = false;
 
-      sliceCanvas.width = Math.round(secWidthPx * effectiveScale);
+      sliceCanvas.width = Math.round(sectionWidthPx * effectiveScale);
       sliceCanvas.height = Math.round(sliceHeightPx * effectiveScale);
       const ctx = sliceCanvas.getContext("2d");
       ctx.fillStyle = "#ffffff";
@@ -222,10 +230,13 @@ async function renderSectionToPdfPages(pdf, sec, isFirstPdfPage) {
         sliceCanvas.height
       );
 
-      const imgDataUrl = sliceCanvas.toDataURL("image/jpeg", PDF_JPEG_QUALITY);
-      const sliceHeightPt = Math.min(LETTER_HEIGHT_PT - slice.topPadPt, sliceHeightPx * ptPerPx);
+      const imageDataUrl = sliceCanvas.toDataURL("image/jpeg", PDF_JPEG_QUALITY);
+      const sliceHeightPt = Math.min(
+        LETTER_HEIGHT_PT - slice.topPadPt,
+        sliceHeightPx * pointsPerPixel
+      );
       pdf.addImage(
-        imgDataUrl,
+        imageDataUrl,
         "JPEG",
         0,
         slice.topPadPt,
@@ -236,14 +247,14 @@ async function renderSectionToPdfPages(pdf, sec, isFirstPdfPage) {
       );
 
       // Overlay clickable PDF hyperlink annotations for links on this page slice
-      for (const lk of linkRects) {
-        const midY = lk.yPx + lk.hPx / 2;
-        if (midY >= slice.startY && midY <= slice.endY) {
-          const xPt = lk.xPx * ptPerPx;
-          const yPt = slice.topPadPt + (lk.yPx - slice.startY) * ptPerPx;
-          const wPt = lk.wPx * ptPerPx;
-          const hPt = lk.hPx * ptPerPx;
-          pdf.link(xPt, yPt, wPt, hPt, { url: lk.url });
+      for (const linkRect of linkRects) {
+        const midpointY = linkRect.yPx + linkRect.hPx / 2;
+        if (midpointY >= slice.startY && midpointY <= slice.endY) {
+          const linkXPt = linkRect.xPx * pointsPerPixel;
+          const linkYPt = slice.topPadPt + (linkRect.yPx - slice.startY) * pointsPerPixel;
+          const linkWidthPt = linkRect.wPx * pointsPerPixel;
+          const linkHeightPt = linkRect.hPx * pointsPerPixel;
+          pdf.link(linkXPt, linkYPt, linkWidthPt, linkHeightPt, { url: linkRect.url });
         }
       }
     }
@@ -280,15 +291,15 @@ async function generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock = fal
     });
 
     let isFirstPdfPage = true;
-    for (const sec of targetSections) {
-      isFirstPdfPage = await renderSectionToPdfPages(pdf, sec, isFirstPdfPage);
+    for (const sectionElement of targetSections) {
+      isFirstPdfPage = await renderSectionToPdfPages(pdf, sectionElement, isFirstPdfPage);
     }
 
     return new Uint8Array(pdf.output("arraybuffer"));
   } finally {
-    collectBlobUrlsFromContainers(bodyHost, styleHost).forEach((u) => {
+    collectBlobUrlsFromContainers(bodyHost, styleHost).forEach((blobUrl) => {
       try {
-        URL.revokeObjectURL(u);
+        URL.revokeObjectURL(blobUrl);
       } catch (_) {}
     });
     hostEl.remove();

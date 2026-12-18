@@ -3,17 +3,17 @@
 const STATUS_BANNER_CLASSES = ["status-ok", "status-warn", "status-err", "status-info"];
 
 function setStatusBanner(targetId, kind, message = "") {
-  const el = document.getElementById(targetId);
-  if (!el) return;
-  el.classList.remove(...STATUS_BANNER_CLASSES);
+  const bannerElement = document.getElementById(targetId);
+  if (!bannerElement) return;
+  bannerElement.classList.remove(...STATUS_BANNER_CLASSES);
   if (!kind || kind === "clear" || !message) {
-    el.classList.add("hidden");
-    el.textContent = "";
+    bannerElement.classList.add("hidden");
+    bannerElement.textContent = "";
     return;
   }
-  el.classList.remove("hidden");
-  el.classList.add(`status-${kind}`);
-  el.textContent = message;
+  bannerElement.classList.remove("hidden");
+  bannerElement.classList.add(`status-${kind}`);
+  bannerElement.textContent = message;
 }
 
 function showUploadError(message, targetId = "excelStatus") {
@@ -30,17 +30,17 @@ function clearUploadStatus(targetId) {
 
 function triggerBlobDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  const downloadLink = document.createElement("a");
+  downloadLink.href = url;
+  downloadLink.download = filename;
+  document.body.appendChild(downloadLink);
+  downloadLink.click();
+  downloadLink.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
-async function writeFileToDirectoryHandle(dirHandle, fileName, data) {
-  const fileHandle = await dirHandle.getFileHandle(fileName, { create: true });
+async function writeFileToDirectoryHandle(directoryHandle, fileName, data) {
+  const fileHandle = await directoryHandle.getFileHandle(fileName, { create: true });
   const writable = await fileHandle.createWritable();
   try {
     await writable.write(data);
@@ -58,19 +58,19 @@ function collectBlobUrlsFromContainers(...containers) {
   for (const container of containers) {
     if (!container) continue;
     if (typeof container.querySelectorAll === "function") {
-      container.querySelectorAll("[src], image").forEach((el) => {
-        const src =
-          el.getAttribute("src") ||
-          el.getAttribute("href") ||
-          el.getAttribute("xlink:href") ||
+      container.querySelectorAll("[src], image").forEach((mediaElement) => {
+        const sourceUrl =
+          mediaElement.getAttribute("src") ||
+          mediaElement.getAttribute("href") ||
+          mediaElement.getAttribute("xlink:href") ||
           "";
-        if (src.startsWith("blob:")) urls.add(src);
+        if (sourceUrl.startsWith("blob:")) urls.add(sourceUrl);
       });
     }
     const text = container.textContent || "";
     const matches = text.matchAll(/blob:[^)"'\s]+/g);
-    for (const m of matches) {
-      urls.add(m[0]);
+    for (const blobMatch of matches) {
+      urls.add(blobMatch[0]);
     }
   }
   return Array.from(urls);

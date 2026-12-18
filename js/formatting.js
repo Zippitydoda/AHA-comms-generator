@@ -93,19 +93,19 @@ const MONTHS_SHORT = [
   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-function isMissing(val) {
-  if (val === null || val === undefined) return true;
-  if (typeof val === "number" && Number.isNaN(val)) return true;
+function isMissing(rawValue) {
+  if (rawValue === null || rawValue === undefined) return true;
+  if (typeof rawValue === "number" && Number.isNaN(rawValue)) return true;
   return false;
 }
 
-function cleanStr(val) {
-  if (isMissing(val)) return "";
-  return String(val).replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
+function cleanStr(rawValue) {
+  if (isMissing(rawValue)) return "";
+  return String(rawValue).replace(/\r\n/g, "\n").replace(/\r/g, "\n").trim();
 }
 
-function escapeHtml(str) {
-  return String(str)
+function escapeHtml(inputString) {
+  return String(inputString)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -115,18 +115,18 @@ function escapeHtml(str) {
 
 const HTTP_HOST_RE = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[:/?#]|$)/i;
 
-function normalizeHttpUrl(val) {
+function normalizeHttpUrl(rawValue) {
   // Treat numeric/string "0" as empty (Excel blank-formula artifact)
-  if (val === 0) return "";
-  const s = cleanStr(val);
-  if (!s || s === "0" || /[\s\x00-\x1f]/.test(s)) return "";
-  if (/^https?:\/\//i.test(s)) {
-    const afterScheme = s.replace(/^https?:\/\//i, "");
-    return HTTP_HOST_RE.test(afterScheme) ? s : "";
+  if (rawValue === 0) return "";
+  const trimmedUrl = cleanStr(rawValue);
+  if (!trimmedUrl || trimmedUrl === "0" || /[\s\x00-\x1f]/.test(trimmedUrl)) return "";
+  if (/^https?:\/\//i.test(trimmedUrl)) {
+    const afterScheme = trimmedUrl.replace(/^https?:\/\//i, "");
+    return HTTP_HOST_RE.test(afterScheme) ? trimmedUrl : "";
   }
   // Reject non-HTTP(S) URI schemes (javascript:, data:, vbscript:, file:, etc.)
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return "";
-  const stripped = s.replace(/^\/+/, "");
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmedUrl)) return "";
+  const stripped = trimmedUrl.replace(/^\/+/, "");
   return HTTP_HOST_RE.test(stripped) ? `https://${stripped}` : "";
 }
 
@@ -134,9 +134,9 @@ function isSafePreviewHref(href) {
   return /^(https?:\/\/|mailto:|#)/i.test(String(href || "").trim());
 }
 
-function formatIncentives(val) {
-  if (val === 0) return "";
-  const text = cleanStr(val);
+function formatIncentives(rawValue) {
+  if (rawValue === 0) return "";
+  const text = cleanStr(rawValue);
   if (!text || text === "0") return "";
   const lines = [];
   for (const line of text.split("\n")) {
@@ -148,10 +148,10 @@ function formatIncentives(val) {
   return lines.join("\n");
 }
 
-function parseExcelSerialDate(num) {
+function parseExcelSerialDate(serialNumber) {
   // Reject Excel epoch/blank-formula serials (0 = 1899-12-30, 1 = 1899-12-31, 2 = 1900-01-01)
-  if (num <= 2) return null;
-  const parsed = XLSX.SSF.parse_date_code(num);
+  if (serialNumber <= 2) return null;
+  const parsed = XLSX.SSF.parse_date_code(serialNumber);
   if (parsed && parsed.y > 1900 && parsed.m && parsed.d) {
     return { y: parsed.y, m: parsed.m, d: parsed.d };
   }
@@ -166,55 +166,55 @@ function isValidDateParts(parts) {
   return parts.d <= maxDay;
 }
 
-function parseExcelDateParts(val) {
-  const parts = parseRawExcelDateParts(val);
+function parseExcelDateParts(dateValue) {
+  const parts = parseRawExcelDateParts(dateValue);
   return isValidDateParts(parts) ? parts : null;
 }
 
-function parseRawExcelDateParts(val) {
-  if (isMissing(val)) return null;
+function parseRawExcelDateParts(dateValue) {
+  if (isMissing(dateValue)) return null;
 
-  if (typeof val === "number") {
-    return parseExcelSerialDate(val);
+  if (typeof dateValue === "number") {
+    return parseExcelSerialDate(dateValue);
   }
 
-  if (val instanceof Date && !Number.isNaN(val.getTime())) {
-    if (val.getFullYear() <= 1900) return null;
+  if (dateValue instanceof Date && !Number.isNaN(dateValue.getTime())) {
+    if (dateValue.getFullYear() <= 1900) return null;
     return {
-      y: val.getFullYear(),
-      m: val.getMonth() + 1,
-      d: val.getDate(),
+      y: dateValue.getFullYear(),
+      m: dateValue.getMonth() + 1,
+      d: dateValue.getDate(),
     };
   }
 
-  const s = String(val).trim();
-  if (!s) return null;
+  const trimmedText = String(dateValue).trim();
+  if (!trimmedText) return null;
 
   // ISO YYYY-MM-DD (avoid UTC shift)
-  const iso = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-  if (iso) {
-    const y = Number(iso[1]);
-    if (y <= 1900) return null;
-    return { y, m: Number(iso[2]), d: Number(iso[3]) };
+  const isoDateMatch = trimmedText.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (isoDateMatch) {
+    const year = Number(isoDateMatch[1]);
+    if (year <= 1900) return null;
+    return { y: year, m: Number(isoDateMatch[2]), d: Number(isoDateMatch[3]) };
   }
 
   // US M/D/YYYY or M-D-YYYY
-  const us = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
-  if (us) {
-    const yr = us[3].length === 2 ? 2000 + Number(us[3]) : Number(us[3]);
-    if (yr <= 1900) return null;
-    return { y: yr, m: Number(us[1]), d: Number(us[2]) };
+  const usDateMatch = trimmedText.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+  if (usDateMatch) {
+    const year = usDateMatch[3].length === 2 ? 2000 + Number(usDateMatch[3]) : Number(usDateMatch[3]);
+    if (year <= 1900) return null;
+    return { y: year, m: Number(usDateMatch[1]), d: Number(usDateMatch[2]) };
   }
 
   // Pure numeric Excel serial stored as string
-  if (/^\d+(\.\d+)?$/.test(s)) {
-    return parseExcelSerialDate(Number(s));
+  if (/^\d+(\.\d+)?$/.test(trimmedText)) {
+    return parseExcelSerialDate(Number(trimmedText));
   }
 
   // Only fall back to native Date parsing when the string looks like a calendar date
   // (contains a month name or numeric date separator) so strings like "Email 1" don't parse as Jan 01.
-  if (/(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d+\s*[\/\-]\s*\d+)/i.test(s)) {
-    const fallback = new Date(s);
+  if (/(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d+\s*[\/\-]\s*\d+)/i.test(trimmedText)) {
+    const fallback = new Date(trimmedText);
     if (!Number.isNaN(fallback.getTime()) && fallback.getFullYear() > 1900) {
       return {
         y: fallback.getFullYear(),
@@ -226,23 +226,23 @@ function parseRawExcelDateParts(val) {
   return null;
 }
 
-function toIsoDateInputValue(val) {
-  const parts = parseExcelDateParts(val);
+function toIsoDateInputValue(dateValue) {
+  const parts = parseExcelDateParts(dateValue);
   if (!parts) return "";
-  const y = String(parts.y).padStart(4, "0");
-  const m = String(parts.m).padStart(2, "0");
-  const d = String(parts.d).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  const yearText = String(parts.y).padStart(4, "0");
+  const monthText = String(parts.m).padStart(2, "0");
+  const dayText = String(parts.d).padStart(2, "0");
+  return `${yearText}-${monthText}-${dayText}`;
 }
 
-function formatDateText(val) {
-  const parts = parseExcelDateParts(val);
+function formatDateText(dateValue) {
+  const parts = parseExcelDateParts(dateValue);
   if (!parts) return "";
   return `${MONTHS_SHORT[parts.m - 1]} ${String(parts.d).padStart(2, "0")}`;
 }
 
-function formatDateFilename(val) {
-  const parts = parseExcelDateParts(val);
+function formatDateFilename(dateValue) {
+  const parts = parseExcelDateParts(dateValue);
   if (!parts) return "";
   return `${MONTHS_SHORT[parts.m - 1]}${String(parts.d).padStart(2, "0")}`;
 }
@@ -263,9 +263,11 @@ function normalizeMergeKey(name) {
     .replace(/[^a-z0-9]+/g, "");
 }
 
-function isValidEmailAddress(addr) {
-  const s = cleanStr(addr);
-  return Boolean(s && /^[^\s@<>,"';]+@(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(s));
+function isValidEmailAddress(emailAddress) {
+  const trimmedAddress = cleanStr(emailAddress);
+  return Boolean(
+    trimmedAddress && /^[^\s@<>,"';]+@(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(trimmedAddress)
+  );
 }
 
 function parseEmailAddressList(raw) {
@@ -303,56 +305,56 @@ function getLocalTimeZoneName() {
   }
 }
 
-function normalizeTimeHHMM(val, fallback = "08:00") {
-  const trimmed = String(val || "").trim();
+function normalizeTimeHHMM(rawTime, fallback = "08:00") {
+  const trimmed = String(rawTime || "").trim();
   return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(trimmed) ? trimmed : fallback;
 }
 
 function buildUtcIsoFromLocalDateAndTime(isoDate, timeHHMM = "08:00", nowMs = Date.now()) {
-  const normTime = normalizeTimeHHMM(timeHHMM, "08:00");
-  const normDate = toIsoDateInputValue(isoDate);
-  if (!normDate) {
+  const normalizedTime = normalizeTimeHHMM(timeHHMM, "08:00");
+  const normalizedDate = toIsoDateInputValue(isoDate);
+  if (!normalizedDate) {
     return {
       utcIso: null,
       localLabel: "",
       isPast: false,
       isoDate: "",
-      timeHHMM: normTime,
+      timeHHMM: normalizedTime,
     };
   }
 
-  const [y, m, d] = normDate.split("-").map(Number);
-  const [hh, mm] = normTime.split(":").map(Number);
-  const localDt = new Date(y, m - 1, d, hh, mm, 0, 0);
-  const utcIso = localDt.toISOString().replace(/\.\d{3}Z$/, "Z");
-  const tzName = getLocalTimeZoneName();
+  const [year, month, day] = normalizedDate.split("-").map(Number);
+  const [hours, minutes] = normalizedTime.split(":").map(Number);
+  const localDate = new Date(year, month - 1, day, hours, minutes, 0, 0);
+  const utcIso = localDate.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const timeZoneName = getLocalTimeZoneName();
 
   return {
     utcIso,
-    localLabel: `${normDate} ${normTime} (${tzName})`,
-    isPast: localDt.getTime() <= nowMs,
-    isoDate: normDate,
-    timeHHMM: normTime,
+    localLabel: `${normalizedDate} ${normalizedTime} (${timeZoneName})`,
+    isPast: localDate.getTime() <= nowMs,
+    isoDate: normalizedDate,
+    timeHHMM: normalizedTime,
   };
 }
 
-function isDateColumn(colName, val, excelDateColumns = null) {
-  if (!colName) return false;
-  if (CORE_DATE_COLUMNS.has(colName)) return true;
-  if (excelDateColumns && excelDateColumns.has(colName)) return true;
-  if (/\bdate\b/i.test(colName)) return true;
-  if (val instanceof Date && !Number.isNaN(val.getTime())) return true;
+function isDateColumn(columnName, value, excelDateColumns = null) {
+  if (!columnName) return false;
+  if (CORE_DATE_COLUMNS.has(columnName)) return true;
+  if (excelDateColumns && excelDateColumns.has(columnName)) return true;
+  if (/\bdate\b/i.test(columnName)) return true;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) return true;
   return false;
 }
 
-function formatMergeColumnValue(colName, val, excelDateColumns = null) {
-  const norm = normalizeMergeKey(colName);
-  if (norm === "incentives") return formatIncentives(val);
-  if (norm === "friendlyurl" || norm === "googledrivefolderlink") {
-    return normalizeHttpUrl(val);
+function formatMergeColumnValue(columnName, value, excelDateColumns = null) {
+  const normalizedKey = normalizeMergeKey(columnName);
+  if (normalizedKey === "incentives") return formatIncentives(value);
+  if (normalizedKey === "friendlyurl" || normalizedKey === "googledrivefolderlink") {
+    return normalizeHttpUrl(value);
   }
-  if (isDateColumn(colName, val, excelDateColumns)) return formatDateText(val);
-  return cleanStr(val);
+  if (isDateColumn(columnName, value, excelDateColumns)) return formatDateText(value);
+  return cleanStr(value);
 }
 
 function buildNormalizedLookupFromMap(textMap) {
@@ -360,12 +362,12 @@ function buildNormalizedLookupFromMap(textMap) {
   if (!textMap) return map;
   for (const [key, value] of Object.entries(textMap)) {
     if (!key) continue;
-    const norm = normalizeMergeKey(key);
-    if (!norm) continue;
-    if (!(norm in map)) {
-      map[norm] = {
+    const normalizedKey = normalizeMergeKey(key);
+    if (!normalizedKey) continue;
+    if (!(normalizedKey in map)) {
+      map[normalizedKey] = {
         value: value == null ? "" : String(value),
-        isIncentives: norm === "incentives",
+        isIncentives: normalizedKey === "incentives",
       };
     }
   }
@@ -373,7 +375,7 @@ function buildNormalizedLookupFromMap(textMap) {
 }
 
 function buildReplacements(row, excelDateColumns = null) {
-  const dateCols = excelDateColumns || (row && row._dateCols) || null;
+  const dateColumns = excelDateColumns || (row && row._dateCols) || null;
   const schoolName = cleanStr(row["School Name"]);
   const friendlyUrl = normalizeHttpUrl(row["Friendly URL"]);
   const driveLink = normalizeHttpUrl(row["Google Drive Folder Link"]);
@@ -403,42 +405,42 @@ function buildReplacements(row, excelDateColumns = null) {
     "{{FinalSocialMedia}}": formatDateText(row["Final Social Media"]),
   };
 
-  const seenTextMapNorms = new Set(
-    Object.keys(textMap).map((k) => normalizeMergeKey(k)).filter(Boolean)
+  const seenNormalizedTextMapKeys = new Set(
+    Object.keys(textMap).map((placeholderKey) => normalizeMergeKey(placeholderKey)).filter(Boolean)
   );
   const normalizedMap = Object.create(null);
 
   // Dynamically populate from every non-internal column present on the row
-  for (const [colName, rawVal] of Object.entries(row || {})) {
-    if (!colName || colName.startsWith("_")) continue;
-    const norm = normalizeMergeKey(colName);
-    if (!norm) continue;
-    const formatted = formatMergeColumnValue(colName, rawVal, dateCols);
-    normalizedMap[norm] = {
-      col: colName,
+  for (const [columnName, rawValue] of Object.entries(row || {})) {
+    if (!columnName || columnName.startsWith("_")) continue;
+    const normalizedKey = normalizeMergeKey(columnName);
+    if (!normalizedKey) continue;
+    const formatted = formatMergeColumnValue(columnName, rawValue, dateColumns);
+    normalizedMap[normalizedKey] = {
+      col: columnName,
       value: formatted,
-      isIncentives: norm === "incentives",
+      isIncentives: normalizedKey === "incentives",
     };
 
     // Expose extra columns in textMap under a canonical {{NoSpaces}} key too
-    if (!seenTextMapNorms.has(norm)) {
-      seenTextMapNorms.add(norm);
-      textMap[`{{${colName.replace(/\s+/g, "")}}}`] = formatted;
+    if (!seenNormalizedTextMapKeys.has(normalizedKey)) {
+      seenNormalizedTextMapKeys.add(normalizedKey);
+      textMap[`{{${columnName.replace(/\s+/g, "")}}}`] = formatted;
     }
   }
 
   // Register legacy aliases only when not shadowing an exact Excel column
-  for (const [aliasNorm, targetCol] of Object.entries(MERGE_KEY_ALIASES)) {
-    const targetNorm = normalizeMergeKey(targetCol);
+  for (const [normalizedAlias, targetColumn] of Object.entries(MERGE_KEY_ALIASES)) {
+    const normalizedTarget = normalizeMergeKey(targetColumn);
     if (
-      targetCol in (row || {}) &&
-      targetNorm &&
-      targetNorm in normalizedMap &&
-      !(aliasNorm in normalizedMap)
+      targetColumn in (row || {}) &&
+      normalizedTarget &&
+      normalizedTarget in normalizedMap &&
+      !(normalizedAlias in normalizedMap)
     ) {
-      normalizedMap[aliasNorm] = {
-        col: targetCol,
-        value: normalizedMap[targetNorm].value,
+      normalizedMap[normalizedAlias] = {
+        col: targetColumn,
+        value: normalizedMap[normalizedTarget].value,
         isIncentives: false,
       };
     }
@@ -446,12 +448,12 @@ function buildReplacements(row, excelDateColumns = null) {
 
   // Ensure any hardcoded textMap entries (for rows missing some columns) still exist
   for (const [key, value] of Object.entries(textMap)) {
-    const norm = normalizeMergeKey(key);
-    if (norm && !(norm in normalizedMap)) {
-      normalizedMap[norm] = {
+    const normalizedKey = normalizeMergeKey(key);
+    if (normalizedKey && !(normalizedKey in normalizedMap)) {
+      normalizedMap[normalizedKey] = {
         col: null,
         value: value == null ? "" : String(value),
-        isIncentives: norm === "incentives",
+        isIncentives: normalizedKey === "incentives",
       };
     }
   }

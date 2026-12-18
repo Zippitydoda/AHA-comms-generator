@@ -1,60 +1,60 @@
 /* KHC Communication Merge Studio — Single Preview Downloads, Batch Generation & Folder Save */
 
 async function downloadCurrentPreviewDocx() {
-  const tmpl = state.templates.get(state.preview.templateId);
-  if (!tmpl) return;
+  const activeTemplate = state.templates.get(state.preview.templateId);
+  if (!activeTemplate) return;
 
   const row = getActivePreviewSchool();
   const mergeInfo = row ? buildReplacements(row, state.excelDateColumns) : null;
-  const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
+  const outputSpec = resolveOutputFileSpec(activeTemplate, row, mergeInfo);
 
   const bytes = mergeInfo
-    ? await generateMergedDocx(tmpl.buf, mergeInfo, {
+    ? await generateMergedDocx(activeTemplate.buf, mergeInfo, {
         previewFast: false,
-        cachedTemplate: await getOrCreateTemplateCache(tmpl),
+        cachedTemplate: await getOrCreateTemplateCache(activeTemplate),
       })
-    : new Uint8Array(tmpl.buf);
+    : new Uint8Array(activeTemplate.buf);
 
-  triggerBlobDownload(new Blob([bytes], { type: DOCX_MIME }), spec.outputName);
+  triggerBlobDownload(new Blob([bytes], { type: DOCX_MIME }), outputSpec.outputName);
 }
 
 async function downloadCurrentPreviewPdf() {
-  const tmpl = state.templates.get(state.preview.templateId);
-  if (!tmpl) return;
+  const activeTemplate = state.templates.get(state.preview.templateId);
+  if (!activeTemplate) return;
 
-  const pdfBtn = document.getElementById("downloadSinglePreviewPdfBtn");
-  const pdfLabel = document.getElementById("downloadSinglePreviewPdfLabel");
-  pdfBtn.disabled = true;
-  pdfLabel.textContent = "Building PDF...";
+  const downloadPdfButton = document.getElementById("downloadSinglePreviewPdfBtn");
+  const downloadPdfLabel = document.getElementById("downloadSinglePreviewPdfLabel");
+  downloadPdfButton.disabled = true;
+  downloadPdfLabel.textContent = "Building PDF...";
 
   try {
     const row = getActivePreviewSchool();
     const mergeInfo = row
       ? buildReplacements(row, state.excelDateColumns)
       : null;
-    const spec = resolveOutputFileSpec(tmpl, row, mergeInfo);
+    const outputSpec = resolveOutputFileSpec(activeTemplate, row, mergeInfo);
 
     const docxBytes = mergeInfo
-      ? await generateMergedDocx(tmpl.buf, mergeInfo, {
+      ? await generateMergedDocx(activeTemplate.buf, mergeInfo, {
           previewFast: true,
-          cachedTemplate: await getOrCreateTemplateCache(tmpl),
+          cachedTemplate: await getOrCreateTemplateCache(activeTemplate),
         })
-      : new Uint8Array(tmpl.buf);
+      : new Uint8Array(activeTemplate.buf);
 
-    const stripEmailHeaderBlock = isSchoolEmailPdfHeaderStripTarget(tmpl);
+    const stripEmailHeaderBlock = isSchoolEmailPdfHeaderStripTarget(activeTemplate);
     const pdfBytes = await generatePdfFromDocxBytes(docxBytes, {
       stripEmailHeaderBlock,
     });
     triggerBlobDownload(
       new Blob([pdfBytes], { type: PDF_MIME }),
-      spec.pdfOutputName,
+      outputSpec.pdfOutputName,
     );
   } catch (err) {
     console.error("PDF export failed:", err);
     setSyncStatus("error", `PDF export error: ${err.message || err}`);
   } finally {
-    pdfBtn.disabled = !state.templates.has(state.preview.templateId);
-    pdfLabel.textContent = "Download .pdf";
+    downloadPdfButton.disabled = !state.templates.has(state.preview.templateId);
+    downloadPdfLabel.textContent = "Download .pdf";
   }
 }
 
@@ -64,7 +64,7 @@ async function generateSchoolPackageFiles({
   templates,
   templateCache,
   masterZip,
-  usedFoldersLower,
+  usedFolderNamesLower,
   includeDocx,
   includePdf,
   onStepProgress,
@@ -72,38 +72,38 @@ async function generateSchoolPackageFiles({
   const mergeInfo = buildReplacements(row, state.excelDateColumns);
   const uniqueFolderName = allocateUniqueFolderName(
     mergeInfo.safeSchoolName,
-    usedFoldersLower,
+    usedFolderNamesLower,
   );
   const schoolFolderZip = masterZip.folder(uniqueFolderName);
   const schoolFiles = [];
-  const usedRelPathsLower = new Set();
+  const usedRelativePathsLower = new Set();
 
-  for (const tmpl of templates) {
-    onStepProgress(`Merging ${mergeInfo.schoolName} — ${tmpl.name}...`, false);
-    const docxBytes = await generateMergedDocx(tmpl.buf, mergeInfo, {
+  for (const templateRecord of templates) {
+    onStepProgress(`Merging ${mergeInfo.schoolName} — ${templateRecord.name}...`, false);
+    const docxBytes = await generateMergedDocx(templateRecord.buf, mergeInfo, {
       previewFast: !includeDocx,
-      cachedTemplate: templateCache.get(tmpl.id),
+      cachedTemplate: templateCache.get(templateRecord.id),
     });
-    const spec = resolveOutputFileSpec(
-      tmpl,
+    const outputSpec = resolveOutputFileSpec(
+      templateRecord,
       row,
       mergeInfo,
       uniqueFolderName,
-      usedRelPathsLower,
+      usedRelativePathsLower,
     );
-    const targetZipFolder = spec.subfolder
-      ? schoolFolderZip.folder(spec.subfolder)
+    const targetZipFolder = outputSpec.subfolder
+      ? schoolFolderZip.folder(outputSpec.subfolder)
       : schoolFolderZip;
 
     if (includeDocx) {
-      targetZipFolder.file(spec.outputName, docxBytes);
+      targetZipFolder.file(outputSpec.outputName, docxBytes);
       schoolFiles.push({
-        name: spec.outputName,
+        name: outputSpec.outputName,
         ext: "docx",
         mime: DOCX_MIME,
-        subfolder: spec.subfolder,
-        relPath: spec.relPathInSchool,
-        templateId: tmpl.id,
+        subfolder: outputSpec.subfolder,
+        relPath: outputSpec.relPathInSchool,
+        templateId: templateRecord.id,
         bytes: docxBytes,
       });
       onStepProgress(null, true);
@@ -111,21 +111,21 @@ async function generateSchoolPackageFiles({
 
     if (includePdf) {
       onStepProgress(
-        `Rendering PDF ${mergeInfo.schoolName} — ${spec.pdfOutputName}...`,
+        `Rendering PDF ${mergeInfo.schoolName} — ${outputSpec.pdfOutputName}...`,
         false,
       );
-      const stripEmailHeaderBlock = isSchoolEmailPdfHeaderStripTarget(tmpl);
+      const stripEmailHeaderBlock = isSchoolEmailPdfHeaderStripTarget(templateRecord);
       const pdfBytes = await generatePdfFromDocxBytes(docxBytes, {
         stripEmailHeaderBlock,
       });
-      targetZipFolder.file(spec.pdfOutputName, pdfBytes);
+      targetZipFolder.file(outputSpec.pdfOutputName, pdfBytes);
       schoolFiles.push({
-        name: spec.pdfOutputName,
+        name: outputSpec.pdfOutputName,
         ext: "pdf",
         mime: PDF_MIME,
-        subfolder: spec.subfolder,
-        relPath: spec.pdfRelPathInSchool,
-        templateId: tmpl.id,
+        subfolder: outputSpec.subfolder,
+        relPath: outputSpec.pdfRelPathInSchool,
+        templateId: templateRecord.id,
         bytes: pdfBytes,
       });
       onStepProgress(null, true);
@@ -145,7 +145,7 @@ async function runGeneration() {
   const templates = getOrderedTemplates({ includeDisabledGroups: false });
   if (selectedEntries.length === 0 || templates.length === 0) return;
 
-  const generateBtn = document.getElementById("generateBtn");
+  const generateButton = document.getElementById("generateBtn");
   const progressWrap = document.getElementById("progressBarWrap");
   const progressFill = document.getElementById("progressFill");
   const progressText = document.getElementById("progressText");
@@ -155,7 +155,7 @@ async function runGeneration() {
 
   clearGeneratedOutputs();
   state.isGenerating = true;
-  generateBtn.disabled = true;
+  generateButton.disabled = true;
   folderBanner.classList.add("hidden");
   progressWrap.classList.remove("hidden");
   progressFill.style.width = "0%";
@@ -174,20 +174,20 @@ async function runGeneration() {
     if (statusLabel) progressText.textContent = statusLabel;
     if (didAdvance) {
       completed++;
-      const pct = Math.round((completed / totalTasks) * 100);
-      progressFill.style.width = `${pct}%`;
-      progressCount.textContent = `${pct}%`;
+      const progressPercent = Math.round((completed / totalTasks) * 100);
+      progressFill.style.width = `${progressPercent}%`;
+      progressCount.textContent = `${progressPercent}%`;
     }
   }
 
   const masterZip = new JSZip();
   const generatedSchools = [];
-  const usedFoldersLower = new Set();
+  const usedFolderNamesLower = new Set();
 
   try {
     const templateCache = new Map();
-    for (const tmpl of templates) {
-      templateCache.set(tmpl.id, await getOrCreateTemplateCache(tmpl));
+    for (const templateRecord of templates) {
+      templateCache.set(templateRecord.id, await getOrCreateTemplateCache(templateRecord));
     }
 
     for (const { row, schoolIdx } of selectedEntries) {
@@ -197,7 +197,7 @@ async function runGeneration() {
         templates,
         templateCache,
         masterZip,
-        usedFoldersLower,
+        usedFolderNamesLower,
         includeDocx,
         includePdf,
         onStepProgress,
@@ -229,16 +229,16 @@ async function runGeneration() {
 }
 
 async function buildSchoolZipBlob(school) {
-  const z = new JSZip();
-  const folder = z.folder(school.folderName);
-  for (const f of school.files) {
-    if (f.subfolder) {
-      folder.folder(f.subfolder).file(f.name, f.bytes);
+  const schoolZip = new JSZip();
+  const folder = schoolZip.folder(school.folderName);
+  for (const generatedFile of school.files) {
+    if (generatedFile.subfolder) {
+      folder.folder(generatedFile.subfolder).file(generatedFile.name, generatedFile.bytes);
     } else {
-      folder.file(f.name, f.bytes);
+      folder.file(generatedFile.name, generatedFile.bytes);
     }
   }
-  return z.generateAsync({ type: "blob", compression: "DEFLATE" });
+  return schoolZip.generateAsync({ type: "blob", compression: "DEFLATE" });
 }
 
 async function saveDirectlyToFolder() {
@@ -246,41 +246,45 @@ async function saveDirectlyToFolder() {
   const banner = document.getElementById("folderSaveBanner");
 
   try {
-    const rootDirHandle = await window.showDirectoryPicker({
+    const rootDirectoryHandle = await window.showDirectoryPicker({
       mode: "readwrite",
     });
     let writtenCount = 0;
     const skipped = [];
 
     for (const school of state.generatedSchools) {
-      const schoolDirHandle = await rootDirHandle.getDirectoryHandle(
+      const schoolDirectoryHandle = await rootDirectoryHandle.getDirectoryHandle(
         school.folderName,
         {
           create: true,
         },
       );
-      const subDirCache = new Map();
+      const subdirectoryHandleCache = new Map();
 
-      for (const f of school.files) {
+      for (const generatedFile of school.files) {
         try {
-          let targetDirHandle = schoolDirHandle;
-          if (f.subfolder) {
-            if (!subDirCache.has(f.subfolder)) {
-              const subHandle = await schoolDirHandle.getDirectoryHandle(
-                f.subfolder,
+          let targetDirectoryHandle = schoolDirectoryHandle;
+          if (generatedFile.subfolder) {
+            if (!subdirectoryHandleCache.has(generatedFile.subfolder)) {
+              const subdirectoryHandle = await schoolDirectoryHandle.getDirectoryHandle(
+                generatedFile.subfolder,
                 {
                   create: true,
                 },
               );
-              subDirCache.set(f.subfolder, subHandle);
+              subdirectoryHandleCache.set(generatedFile.subfolder, subdirectoryHandle);
             }
-            targetDirHandle = subDirCache.get(f.subfolder);
+            targetDirectoryHandle = subdirectoryHandleCache.get(generatedFile.subfolder);
           }
 
-          await writeFileToDirectoryHandle(targetDirHandle, f.name, f.bytes);
+          await writeFileToDirectoryHandle(
+            targetDirectoryHandle,
+            generatedFile.name,
+            generatedFile.bytes
+          );
           writtenCount++;
-        } catch (fileErr) {
-          skipped.push(`${school.folderName}/${f.relPath}`);
+        } catch (fileWriteError) {
+          skipped.push(`${school.folderName}/${generatedFile.relPath}`);
         }
       }
     }
@@ -288,10 +292,10 @@ async function saveDirectlyToFolder() {
     banner.classList.remove("hidden", "status-ok", "status-warn");
     if (skipped.length > 0) {
       banner.classList.add("status-warn");
-      banner.textContent = `Saved ${writtenCount} files to "${rootDirHandle.name}". Skipped ${skipped.length} locked file(s) (close in Word to overwrite): ${skipped.join(", ")}`;
+      banner.textContent = `Saved ${writtenCount} files to "${rootDirectoryHandle.name}". Skipped ${skipped.length} locked file(s) (close in Word to overwrite): ${skipped.join(", ")}`;
     } else {
       banner.classList.add("status-ok");
-      banner.textContent = `Saved all ${writtenCount} documents (including Secretary Emails subfolders) inside "${rootDirHandle.name}".`;
+      banner.textContent = `Saved all ${writtenCount} documents (including Secretary Emails subfolders) inside "${rootDirectoryHandle.name}".`;
     }
   } catch (err) {
     if (err && err.name === "AbortError") return;

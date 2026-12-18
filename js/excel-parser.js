@@ -1,14 +1,14 @@
 /* KHC Communication Merge Studio — Excel Workbook Parsing & Normalization */
 
-function normalizeHeaderText(raw) {
-  return String(raw || "").replace(/\s+/g, " ").trim();
+function normalizeHeaderText(rawText) {
+  return String(rawText || "").replace(/\s+/g, " ").trim();
 }
 
 function resolveCanonicalHeader(rawHeader) {
   const cleaned = normalizeHeaderText(rawHeader);
   if (!cleaned) return "";
-  const norm = normalizeMergeKey(cleaned);
-  return COMMS_HEADER_TO_CANONICAL[norm] || cleaned;
+  const normalizedHeader = normalizeMergeKey(cleaned);
+  return COMMS_HEADER_TO_CANONICAL[normalizedHeader] || cleaned;
 }
 
 function isPopulatedCell(cell) {
@@ -23,55 +23,55 @@ function isPopulatedCell(cell) {
 
 function getPopulatedSheetBounds(sheet) {
   if (!sheet || !XLSX.utils || !XLSX.utils.decode_cell) return null;
-  let minR = Infinity;
-  let maxR = -1;
-  let minC = Infinity;
-  let maxC = -1;
+  let minRow = Infinity;
+  let maxRow = -1;
+  let minColumn = Infinity;
+  let maxColumn = -1;
   for (const key of Object.keys(sheet)) {
     if (key.startsWith("!")) continue;
     const cell = sheet[key];
     if (!isPopulatedCell(cell)) continue;
-    const coord = XLSX.utils.decode_cell(key);
-    if (coord.r < minR) minR = coord.r;
-    if (coord.r > maxR) maxR = coord.r;
-    if (coord.c < minC) minC = coord.c;
-    if (coord.c > maxC) maxC = coord.c;
+    const cellCoordinates = XLSX.utils.decode_cell(key);
+    if (cellCoordinates.r < minRow) minRow = cellCoordinates.r;
+    if (cellCoordinates.r > maxRow) maxRow = cellCoordinates.r;
+    if (cellCoordinates.c < minColumn) minColumn = cellCoordinates.c;
+    if (cellCoordinates.c > maxColumn) maxColumn = cellCoordinates.c;
   }
-  if (maxR < 0 || maxC < 0) return null;
-  return { s: { r: minR, c: minC }, e: { r: maxR, c: maxC } };
+  if (maxRow < 0 || maxColumn < 0) return null;
+  return { s: { r: minRow, c: minColumn }, e: { r: maxRow, c: maxColumn } };
 }
 
 function findSchoolNameHeaderRow(sheet, bounds = null) {
   const range = bounds || getPopulatedSheetBounds(sheet);
   if (!range) return null;
   const maxRow = Math.min(range.e.r, range.s.r + 5);
-  for (let r = range.s.r; r <= maxRow; r++) {
-    for (let c = range.s.c; c <= range.e.c; c++) {
-      const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+  for (let rowIndex = range.s.r; rowIndex <= maxRow; rowIndex++) {
+    for (let columnIndex = range.s.c; columnIndex <= range.e.c; columnIndex++) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })];
       if (!isPopulatedCell(cell)) continue;
       if (normalizeMergeKey(normalizeHeaderText(cell.v)) === "schoolname") {
-        return r;
+        return rowIndex;
       }
     }
   }
   return null;
 }
 
-function readHeaderColumns(sheet, headerRowIdx, bounds = null) {
+function readHeaderColumns(sheet, headerRowIndex, bounds = null) {
   const range = bounds || getPopulatedSheetBounds(sheet);
   if (!range) return { colDefs: [], orderedHeaders: [] };
-  const colDefs = [];
+  const columnDefinitions = [];
   const seenCanonical = new Set();
-  for (let c = range.s.c; c <= range.e.c; c++) {
-    const cell = sheet[XLSX.utils.encode_cell({ r: headerRowIdx, c })];
+  for (let columnIndex = range.s.c; columnIndex <= range.e.c; columnIndex++) {
+    const cell = sheet[XLSX.utils.encode_cell({ r: headerRowIndex, c: columnIndex })];
     if (!isPopulatedCell(cell)) continue;
     const rawHeader = normalizeHeaderText(cell.v);
     if (!rawHeader) continue;
     const canonical = resolveCanonicalHeader(rawHeader);
-    colDefs.push({ c, rawHeader, canonical });
+    columnDefinitions.push({ c: columnIndex, rawHeader, canonical });
     seenCanonical.add(canonical);
   }
-  return { colDefs, orderedHeaders: Array.from(seenCanonical) };
+  return { colDefs: columnDefinitions, orderedHeaders: Array.from(seenCanonical) };
 }
 
 function findHeaderRowIndex(sheet, bounds = null) {
@@ -82,19 +82,19 @@ function findHeaderRowIndex(sheet, bounds = null) {
 }
 
 function isSheetHidden(workbook, sheetIndex) {
-  const meta =
+  const sheetMetadata =
     workbook &&
     workbook.Workbook &&
     workbook.Workbook.Sheets &&
     workbook.Workbook.Sheets[sheetIndex];
-  return Boolean(meta && meta.Hidden);
+  return Boolean(sheetMetadata && sheetMetadata.Hidden);
 }
 
 function findWorksheetByName(workbook, targetLower) {
   const names = workbook.SheetNames || [];
   const matchesTarget = (name) => name.trim().toLowerCase() === targetLower;
   return (
-    names.find((name, idx) => matchesTarget(name) && !isSheetHidden(workbook, idx)) ||
+    names.find((name, sheetIndex) => matchesTarget(name) && !isSheetHidden(workbook, sheetIndex)) ||
     names.find(matchesTarget) ||
     null
   );
@@ -118,31 +118,31 @@ function selectWorksheetForMerge(workbook) {
   }
 
   // 3. Fallback to first visible sheet, or first sheet
-  const firstVisible = names.find((_, idx) => !isSheetHidden(workbook, idx));
+  const firstVisible = names.find((_, sheetIndex) => !isSheetHidden(workbook, sheetIndex));
   return firstVisible || names[0];
 }
 
-function detectExcelDateColumns(sheet, headerMeta, headerRowIdx = 0, bounds = null) {
+function detectExcelDateColumns(sheet, headerMeta, headerRowIndex = 0, bounds = null) {
   const range = bounds || getPopulatedSheetBounds(sheet);
   const { colDefs, orderedHeaders: headers } =
-    headerMeta || readHeaderColumns(sheet, headerRowIdx, range);
+    headerMeta || readHeaderColumns(sheet, headerRowIndex, range);
 
-  const dateCols = new Set();
-  for (const h of headers) {
-    if (CORE_DATE_COLUMNS.has(h) || /\bdate\b/i.test(h)) {
-      dateCols.add(h);
+  const dateColumns = new Set();
+  for (const headerName of headers) {
+    if (CORE_DATE_COLUMNS.has(headerName) || /\bdate\b/i.test(headerName)) {
+      dateColumns.add(headerName);
     }
   }
-  if (!range) return dateCols;
+  if (!range) return dateColumns;
 
-  for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
-    for (const { c, canonical: header } of colDefs) {
-      if (dateCols.has(header)) continue;
-      const addr = XLSX.utils.encode_cell({ r, c });
-      const cell = sheet[addr];
+  for (let rowIndex = headerRowIndex + 1; rowIndex <= range.e.r; rowIndex++) {
+    for (const { c: columnIndex, canonical: header } of colDefs) {
+      if (dateColumns.has(header)) continue;
+      const cellAddress = XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex });
+      const cell = sheet[cellAddress];
       if (!isPopulatedCell(cell)) continue;
       if (cell.t === "d") {
-        dateCols.add(header);
+        dateColumns.add(header);
       } else if (
         cell.t === "n" &&
         cell.z &&
@@ -150,76 +150,79 @@ function detectExcelDateColumns(sheet, headerMeta, headerRowIdx = 0, bounds = nu
         typeof XLSX.SSF.is_date === "function" &&
         XLSX.SSF.is_date(cell.z)
       ) {
-        dateCols.add(header);
+        dateColumns.add(header);
       }
     }
   }
 
-  return dateCols;
+  return dateColumns;
 }
 
-function readRowsFromSheet(sheet, headerRowIdx, dateCols, bounds = null, headerMeta = null) {
+function readRowsFromSheet(sheet, headerRowIndex, dateColumns, bounds = null, headerMeta = null) {
   const range = bounds || getPopulatedSheetBounds(sheet);
   if (!range) return { headers: [], rows: [] };
 
-  const { colDefs, orderedHeaders } = headerMeta || readHeaderColumns(sheet, headerRowIdx, range);
+  const { colDefs, orderedHeaders } = headerMeta || readHeaderColumns(sheet, headerRowIndex, range);
 
   // Determine which columns are non-numeric (text/contact/URL/incentives) so formula-blank 0s are cleaned
-  const nonNumericCols = new Set(CORE_TEXT_OR_LINK_COLUMNS);
-  for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
-    for (const { c, canonical } of colDefs) {
-      if (nonNumericCols.has(canonical)) continue;
-      const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+  const nonNumericColumns = new Set(CORE_TEXT_OR_LINK_COLUMNS);
+  for (let rowIndex = headerRowIndex + 1; rowIndex <= range.e.r; rowIndex++) {
+    for (const { c: columnIndex, canonical } of colDefs) {
+      if (nonNumericColumns.has(canonical)) continue;
+      const cell = sheet[XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })];
       if (cell && cell.t === "s" && String(cell.v || "").trim() !== "") {
-        nonNumericCols.add(canonical);
+        nonNumericColumns.add(canonical);
       }
     }
   }
 
   const rows = [];
 
-  for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
-    const rowObj = {};
-    for (const h of orderedHeaders) {
-      rowObj[h] = null;
+  for (let rowIndex = headerRowIndex + 1; rowIndex <= range.e.r; rowIndex++) {
+    const rowData = {};
+    for (const headerName of orderedHeaders) {
+      rowData[headerName] = null;
     }
 
     let hasAnyValue = false;
-    for (const { c, canonical } of colDefs) {
-      const cell = sheet[XLSX.utils.encode_cell({ r, c })];
+    for (const { c: columnIndex, canonical } of colDefs) {
+      const cell = sheet[XLSX.utils.encode_cell({ r: rowIndex, c: columnIndex })];
       if (!isPopulatedCell(cell)) {
         continue;
       }
 
-      let val = cell.v;
-      const isDateCol = dateCols.has(canonical);
+      let cellValue = cell.v;
+      const isDateField = dateColumns.has(canonical);
 
       // Clean Excel blank-formula artifacts: 0 or 12/30/1899 / 12/31/1899
-      if (isDateCol && typeof val === "number" && val <= 2) {
-        val = null;
-      } else if (cell.f && val === 0 && (nonNumericCols.has(canonical) || isDateCol)) {
-        val = null;
-      } else if (CORE_TEXT_OR_LINK_COLUMNS.has(canonical) && (val === 0 || String(val).trim() === "0")) {
-        val = null;
+      if (isDateField && typeof cellValue === "number" && cellValue <= 2) {
+        cellValue = null;
+      } else if (cell.f && cellValue === 0 && (nonNumericColumns.has(canonical) || isDateField)) {
+        cellValue = null;
+      } else if (
+        CORE_TEXT_OR_LINK_COLUMNS.has(canonical) &&
+        (cellValue === 0 || String(cellValue).trim() === "0")
+      ) {
+        cellValue = null;
       }
 
-      if (val !== null) {
+      if (cellValue !== null) {
         hasAnyValue = true;
         // Don't overwrite a populated canonical value with an empty/duplicate column
-        if (rowObj[canonical] === null || rowObj[canonical] === "") {
-          rowObj[canonical] = val;
+        if (rowData[canonical] === null || rowData[canonical] === "") {
+          rowData[canonical] = cellValue;
         }
       }
     }
 
     if (hasAnyValue) {
-      Object.defineProperty(rowObj, "_dateCols", {
-        value: dateCols,
+      Object.defineProperty(rowData, "_dateCols", {
+        value: dateColumns,
         enumerable: false,
         writable: true,
         configurable: true,
       });
-      rows.push(rowObj);
+      rows.push(rowData);
     }
   }
 
@@ -231,13 +234,13 @@ function parseExcelWorkbook(buffer) {
   const selectedSheetName = selectWorksheetForMerge(workbook);
   const sheet = workbook.Sheets[selectedSheetName];
   const bounds = getPopulatedSheetBounds(sheet);
-  const headerRowIdx = findHeaderRowIndex(sheet, bounds);
-  const headerMeta = readHeaderColumns(sheet, headerRowIdx, bounds);
-  const detectedDateCols = detectExcelDateColumns(sheet, headerMeta, headerRowIdx, bounds);
+  const headerRowIndex = findHeaderRowIndex(sheet, bounds);
+  const headerMeta = readHeaderColumns(sheet, headerRowIndex, bounds);
+  const detectedDateColumns = detectExcelDateColumns(sheet, headerMeta, headerRowIndex, bounds);
   const { headers: orderedHeaders, rows: normalizedRows } = readRowsFromSheet(
     sheet,
-    headerRowIdx,
-    detectedDateCols,
+    headerRowIndex,
+    detectedDateColumns,
     bounds,
     headerMeta
   );
@@ -245,7 +248,7 @@ function parseExcelWorkbook(buffer) {
   return {
     selectedSheetName,
     orderedHeaders,
-    detectedDateCols,
+    detectedDateCols: detectedDateColumns,
     normalizedRows,
   };
 }

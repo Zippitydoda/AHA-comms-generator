@@ -1,10 +1,11 @@
 /* KHC Communication Merge Studio — Pure-JS Merged .docx → Outlook HTML + Inline Images + .eml */
 
-const A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main";
-const R_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
-const V_NS = "urn:schemas-microsoft-com:vml";
+const DRAWINGML_NAMESPACE = "http://schemas.openxmlformats.org/drawingml/2006/main";
+const RELATIONSHIPS_NAMESPACE =
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
+const VML_NAMESPACE = "urn:schemas-microsoft-com:vml";
 
-const MIME_BY_EXT = {
+const MIME_TYPE_BY_EXTENSION = {
   png: "image/png",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
@@ -18,56 +19,56 @@ const BASE64_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz012345
 
 function uint8ArrayToBase64(bytes) {
   if (!bytes || bytes.length === 0) return "";
-  const len = bytes.length;
+  const byteLength = bytes.length;
   const parts = [];
-  for (let i = 0; i < len; i += 3) {
-    const b0 = bytes[i];
-    const hasB1 = i + 1 < len;
-    const hasB2 = i + 2 < len;
-    const b1 = hasB1 ? bytes[i + 1] : 0;
-    const b2 = hasB2 ? bytes[i + 2] : 0;
-    const triplet = (b0 << 16) | (b1 << 8) | b2;
+  for (let i = 0; i < byteLength; i += 3) {
+    const firstByte = bytes[i];
+    const hasSecondByte = i + 1 < byteLength;
+    const hasThirdByte = i + 2 < byteLength;
+    const secondByte = hasSecondByte ? bytes[i + 1] : 0;
+    const thirdByte = hasThirdByte ? bytes[i + 2] : 0;
+    const triplet = (firstByte << 16) | (secondByte << 8) | thirdByte;
     parts.push(
       BASE64_CHARS[(triplet >> 18) & 63],
       BASE64_CHARS[(triplet >> 12) & 63],
-      hasB1 ? BASE64_CHARS[(triplet >> 6) & 63] : "=",
-      hasB2 ? BASE64_CHARS[triplet & 63] : "="
+      hasSecondByte ? BASE64_CHARS[(triplet >> 6) & 63] : "=",
+      hasThirdByte ? BASE64_CHARS[triplet & 63] : "="
     );
   }
   return parts.join("");
 }
 
-function utf8StringToBytes(str) {
-  return new TextEncoder().encode(String(str || ""));
+function utf8StringToBytes(inputString) {
+  return new TextEncoder().encode(String(inputString || ""));
 }
 
-function wrapBase64Lines(b64, lineLen = 76) {
-  if (!b64) return "";
+function wrapBase64Lines(base64String, maxLineLength = 76) {
+  if (!base64String) return "";
   const chunks = [];
-  for (let i = 0; i < b64.length; i += lineLen) {
-    chunks.push(b64.slice(i, i + lineLen));
+  for (let i = 0; i < base64String.length; i += maxLineLength) {
+    chunks.push(base64String.slice(i, i + maxLineLength));
   }
   return chunks.join("\r\n");
 }
 
 function resolveWordMediaZipPath(target) {
-  let clean = String(target || "").replace(/\\/g, "/").trim();
-  if (!clean) return "";
-  if (clean.startsWith("/")) {
-    clean = clean.replace(/^\/+/, "");
+  let cleanedTarget = String(target || "").replace(/\\/g, "/").trim();
+  if (!cleanedTarget) return "";
+  if (cleanedTarget.startsWith("/")) {
+    cleanedTarget = cleanedTarget.replace(/^\/+/, "");
   } else {
-    clean = clean.replace(/^\.\//, "");
-    if (!/^word\//i.test(clean)) {
-      clean = `word/${clean}`;
+    cleanedTarget = cleanedTarget.replace(/^\.\//, "");
+    if (!/^word\//i.test(cleanedTarget)) {
+      cleanedTarget = `word/${cleanedTarget}`;
     }
   }
-  return clean;
+  return cleanedTarget;
 }
 
 function getMimeTypeForFilename(filePath) {
-  const extMatch = String(filePath || "").toLowerCase().match(/\.([a-z0-9]+)$/);
-  const ext = extMatch ? extMatch[1] : "";
-  return MIME_BY_EXT[ext] || "application/octet-stream";
+  const extensionMatch = String(filePath || "").toLowerCase().match(/\.([a-z0-9]+)$/);
+  const fileExtension = extensionMatch ? extensionMatch[1] : "";
+  return MIME_TYPE_BY_EXTENSION[fileExtension] || "application/octet-stream";
 }
 
 function isGreetingLine(text) {
@@ -89,57 +90,66 @@ function buildFallbackEmailSubject(schoolName, templateName) {
 function parseDocumentRelsMap(relsXmlString) {
   const map = new Map();
   if (!relsXmlString) return map;
-  const doc = new DOMParser().parseFromString(relsXmlString, "application/xml");
-  assertNoXmlParseError(doc);
-  const rels = doc.getElementsByTagName("Relationship");
-  for (let i = 0; i < rels.length; i++) {
-    const rel = rels[i];
-    const id = rel.getAttribute("Id");
+  const xmlDocument = new DOMParser().parseFromString(relsXmlString, "application/xml");
+  assertNoXmlParseError(xmlDocument);
+  const relationshipElements = xmlDocument.getElementsByTagName("Relationship");
+  for (let i = 0; i < relationshipElements.length; i++) {
+    const relationshipElement = relationshipElements[i];
+    const id = relationshipElement.getAttribute("Id");
     if (!id) continue;
     map.set(id, {
       id,
-      type: rel.getAttribute("Type") || "",
-      target: rel.getAttribute("Target") || "",
-      targetMode: rel.getAttribute("TargetMode") || "",
+      type: relationshipElement.getAttribute("Type") || "",
+      target: relationshipElement.getAttribute("Target") || "",
+      targetMode: relationshipElement.getAttribute("TargetMode") || "",
     });
   }
   return map;
 }
 
 function parseNumberingFormats(numberingXmlString) {
-  const map = new Map(); // `${numId}:${ilvl}` -> "ul" | "ol"
+  const map = new Map(); // `${numberingId}:${indentLevel}` -> "ul" | "ol"
   if (!numberingXmlString) return map;
-  const doc = new DOMParser().parseFromString(numberingXmlString, "application/xml");
-  assertNoXmlParseError(doc);
+  const xmlDocument = new DOMParser().parseFromString(numberingXmlString, "application/xml");
+  assertNoXmlParseError(xmlDocument);
 
   const abstractFormats = new Map();
-  const absNodes = doc.getElementsByTagNameNS(W_NS, "abstractNum");
-  for (let i = 0; i < absNodes.length; i++) {
-    const abs = absNodes[i];
-    const absId = getWAttr(abs, "abstractNumId");
-    if (!absId) continue;
-    const lvls = abs.getElementsByTagNameNS(W_NS, "lvl");
-    for (let j = 0; j < lvls.length; j++) {
-      const lvl = lvls[j];
-      const ilvl = getWAttr(lvl, "ilvl") || "0";
-      const fmtEl = lvl.getElementsByTagNameNS(W_NS, "numFmt")[0];
-      const val = fmtEl ? getWAttr(fmtEl, "val") : "";
-      abstractFormats.set(`${absId}:${ilvl}`, val.toLowerCase() === "bullet" ? "ul" : "ol");
+  const abstractNumberingNodes = xmlDocument.getElementsByTagNameNS(
+    WORD_XML_NAMESPACE,
+    "abstractNum"
+  );
+  for (let i = 0; i < abstractNumberingNodes.length; i++) {
+    const abstractNode = abstractNumberingNodes[i];
+    const abstractNumberingId = getWAttr(abstractNode, "abstractNumId");
+    if (!abstractNumberingId) continue;
+    const levelNodes = abstractNode.getElementsByTagNameNS(WORD_XML_NAMESPACE, "lvl");
+    for (let j = 0; j < levelNodes.length; j++) {
+      const levelNode = levelNodes[j];
+      const indentLevel = getWAttr(levelNode, "ilvl") || "0";
+      const formatElement = levelNode.getElementsByTagNameNS(WORD_XML_NAMESPACE, "numFmt")[0];
+      const formatValue = formatElement ? getWAttr(formatElement, "val") : "";
+      abstractFormats.set(
+        `${abstractNumberingId}:${indentLevel}`,
+        formatValue.toLowerCase() === "bullet" ? "ul" : "ol"
+      );
     }
   }
 
-  const numNodes = doc.getElementsByTagNameNS(W_NS, "num");
-  for (let i = 0; i < numNodes.length; i++) {
-    const num = numNodes[i];
-    const numId = getWAttr(num, "numId");
-    if (!numId) continue;
-    const refEl = num.getElementsByTagNameNS(W_NS, "abstractNumId")[0];
-    const absId = refEl ? getWAttr(refEl, "val") : "";
-    if (!absId) continue;
-    for (let ilvl = 0; ilvl <= 8; ilvl++) {
-      const key = `${absId}:${ilvl}`;
+  const numberingNodes = xmlDocument.getElementsByTagNameNS(WORD_XML_NAMESPACE, "num");
+  for (let i = 0; i < numberingNodes.length; i++) {
+    const numberingNode = numberingNodes[i];
+    const numberingId = getWAttr(numberingNode, "numId");
+    if (!numberingId) continue;
+    const abstractRefElement = numberingNode.getElementsByTagNameNS(
+      WORD_XML_NAMESPACE,
+      "abstractNumId"
+    )[0];
+    const abstractNumberingId = abstractRefElement ? getWAttr(abstractRefElement, "val") : "";
+    if (!abstractNumberingId) continue;
+    for (let indentLevel = 0; indentLevel <= 8; indentLevel++) {
+      const key = `${abstractNumberingId}:${indentLevel}`;
       if (abstractFormats.has(key)) {
-        map.set(`${numId}:${ilvl}`, abstractFormats.get(key));
+        map.set(`${numberingId}:${indentLevel}`, abstractFormats.get(key));
       }
     }
   }
@@ -147,53 +157,53 @@ function parseNumberingFormats(numberingXmlString) {
   return map;
 }
 
-function getParagraphRawText(pEl) {
-  let out = "";
-  for (let child = pEl.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
+function getParagraphRawText(paragraphElement) {
+  let collectedText = "";
+  for (let child = paragraphElement.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1 || child.namespaceURI !== WORD_XML_NAMESPACE) continue;
     if (child.localName === "r") {
-      out += getRunText(child);
+      collectedText += getRunText(child);
     } else if (
       child.localName === "hyperlink" ||
       child.localName === "smartTag" ||
       child.localName === "ins"
     ) {
-      for (const r of getDirectChildRuns(child)) {
-        out += getRunText(r);
+      for (const runElement of getDirectChildRuns(child)) {
+        collectedText += getRunText(runElement);
       }
     } else if (child.localName === "sdt") {
-      const contents = child.getElementsByTagNameNS(W_NS, "sdtContent");
-      for (let s = 0; s < contents.length; s++) {
-        for (const r of getDirectChildRuns(contents[s])) {
-          out += getRunText(r);
+      const contents = child.getElementsByTagNameNS(WORD_XML_NAMESPACE, "sdtContent");
+      for (let contentIndex = 0; contentIndex < contents.length; contentIndex++) {
+        for (const runElement of getDirectChildRuns(contents[contentIndex])) {
+          collectedText += getRunText(runElement);
         }
       }
     }
   }
-  return out.replace(/\s+/g, " ").trim();
+  return collectedText.replace(/\s+/g, " ").trim();
 }
 
-function extractBodyBlocks(bodyEl) {
+function extractBodyBlocks(bodyElement) {
   const blocks = [];
-  if (!bodyEl) return blocks;
+  if (!bodyElement) return blocks;
 
-  function visitContainer(containerEl) {
-    for (let child = containerEl.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
+  function visitContainer(containerElement) {
+    for (let child = containerElement.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType !== 1 || child.namespaceURI !== WORD_XML_NAMESPACE) continue;
       if (child.localName === "p") {
         const text = getParagraphRawText(child);
         const hasBlip =
-          child.getElementsByTagNameNS(A_NS, "blip").length > 0 ||
-          child.getElementsByTagNameNS(V_NS, "imagedata").length > 0;
+          child.getElementsByTagNameNS(DRAWINGML_NAMESPACE, "blip").length > 0 ||
+          child.getElementsByTagNameNS(VML_NAMESPACE, "imagedata").length > 0;
         blocks.push({ type: "p", el: child, text, hasBlip });
       } else if (child.localName === "tbl") {
         const text = (child.textContent || "").replace(/\s+/g, " ").trim();
         const hasBlip =
-          child.getElementsByTagNameNS(A_NS, "blip").length > 0 ||
-          child.getElementsByTagNameNS(V_NS, "imagedata").length > 0;
+          child.getElementsByTagNameNS(DRAWINGML_NAMESPACE, "blip").length > 0 ||
+          child.getElementsByTagNameNS(VML_NAMESPACE, "imagedata").length > 0;
         blocks.push({ type: "tbl", el: child, text, hasBlip });
       } else if (child.localName === "sdt") {
-        const contents = child.getElementsByTagNameNS(W_NS, "sdtContent");
+        const contents = child.getElementsByTagNameNS(WORD_XML_NAMESPACE, "sdtContent");
         for (let i = 0; i < contents.length; i++) {
           visitContainer(contents[i]);
         }
@@ -201,7 +211,7 @@ function extractBodyBlocks(bodyEl) {
     }
   }
 
-  visitContainer(bodyEl);
+  visitContainer(bodyElement);
   return blocks;
 }
 
@@ -209,75 +219,75 @@ function isBlankBlock(block) {
   return !block.text && !block.hasBlip;
 }
 
-function skipBlankBlocks(blocks, startIdx) {
-  let idx = startIdx;
-  while (idx < blocks.length && isBlankBlock(blocks[idx])) {
-    idx++;
+function skipBlankBlocks(blocks, startIndex) {
+  let blockIndex = startIndex;
+  while (blockIndex < blocks.length && isBlankBlock(blocks[blockIndex])) {
+    blockIndex++;
   }
-  return idx;
+  return blockIndex;
 }
 
-function advancePastLeadingDivider(blocks, startIdx) {
-  let idx = skipBlankBlocks(blocks, startIdx);
-  if (idx < blocks.length && isDividerLine(blocks[idx].text)) {
-    idx++;
+function advancePastLeadingDivider(blocks, startIndex) {
+  let blockIndex = skipBlankBlocks(blocks, startIndex);
+  if (blockIndex < blocks.length && isDividerLine(blocks[blockIndex].text)) {
+    blockIndex++;
   }
-  return idx;
+  return blockIndex;
 }
 
-function readSubjectAt(blocks, idx) {
-  const m = blocks[idx].text.match(/^subject\s*:\s*(.*)$/i);
-  if (!m) return null;
-  const inline = m[1].trim();
+function readSubjectAt(blocks, blockIndex) {
+  const subjectMatch = blocks[blockIndex].text.match(/^subject\s*:\s*(.*)$/i);
+  if (!subjectMatch) return null;
+  const inline = subjectMatch[1].trim();
   if (inline) {
-    return { subject: inline, afterSubjectIdx: idx + 1 };
+    return { subject: inline, afterSubjectIdx: blockIndex + 1 };
   }
-  const nextIdx = skipBlankBlocks(blocks, idx + 1);
+  const nextIndex = skipBlankBlocks(blocks, blockIndex + 1);
   if (
-    nextIdx < blocks.length &&
-    blocks[nextIdx].type === "p" &&
-    blocks[nextIdx].text &&
-    !isDividerLine(blocks[nextIdx].text)
+    nextIndex < blocks.length &&
+    blocks[nextIndex].type === "p" &&
+    blocks[nextIndex].text &&
+    !isDividerLine(blocks[nextIndex].text)
   ) {
-    return { subject: blocks[nextIdx].text.trim(), afterSubjectIdx: nextIdx + 1 };
+    return { subject: blocks[nextIndex].text.trim(), afterSubjectIdx: nextIndex + 1 };
   }
-  return { subject: "", afterSubjectIdx: idx + 1 };
+  return { subject: "", afterSubjectIdx: blockIndex + 1 };
 }
 
-function matchLeadingSubject(blocks, firstIdx) {
-  if (blocks[firstIdx].type !== "p") return null;
-  const parsed = readSubjectAt(blocks, firstIdx);
+function matchLeadingSubject(blocks, firstNonBlankIndex) {
+  if (blocks[firstNonBlankIndex].type !== "p") return null;
+  const parsed = readSubjectAt(blocks, firstNonBlankIndex);
   if (!parsed || !parsed.subject) return null;
   const bodyStart = advancePastLeadingDivider(blocks, parsed.afterSubjectIdx);
   return { subject: parsed.subject, bodyBlocks: blocks.slice(bodyStart) };
 }
 
-function matchPackageHeaderBlock(blocks, firstIdx) {
-  const scanLimit = Math.min(blocks.length, firstIdx + 7);
+function matchPackageHeaderBlock(blocks, firstNonBlankIndex) {
+  const scanLimit = Math.min(blocks.length, firstNonBlankIndex + 7);
   let sawTopDivider = false;
-  let subjectIdx = -1;
-  for (let i = firstIdx; i < scanLimit; i++) {
-    const b = blocks[i];
-    if (b.type !== "p" || isGreetingLine(b.text)) break;
-    if (isDividerLine(b.text)) {
+  let subjectIndex = -1;
+  for (let i = firstNonBlankIndex; i < scanLimit; i++) {
+    const block = blocks[i];
+    if (block.type !== "p" || isGreetingLine(block.text)) break;
+    if (isDividerLine(block.text)) {
       sawTopDivider = true;
       continue;
     }
-    if (sawTopDivider && /^subject\s*:/i.test(b.text)) {
-      subjectIdx = i;
+    if (sawTopDivider && /^subject\s*:/i.test(block.text)) {
+      subjectIndex = i;
       break;
     }
   }
-  if (subjectIdx === -1) return null;
+  if (subjectIndex === -1) return null;
 
-  const parsed = readSubjectAt(blocks, subjectIdx);
+  const parsed = readSubjectAt(blocks, subjectIndex);
   if (!parsed || !parsed.subject) return null;
   const bodyStart = advancePastLeadingDivider(blocks, parsed.afterSubjectIdx);
   return { subject: parsed.subject, bodyBlocks: blocks.slice(bodyStart) };
 }
 
-function matchTitleBeforeGreeting(blocks, firstIdx) {
-  const firstBlock = blocks[firstIdx];
+function matchTitleBeforeGreeting(blocks, firstNonBlankIndex) {
+  const firstBlock = blocks[firstNonBlankIndex];
   if (
     firstBlock.type !== "p" ||
     firstBlock.hasBlip ||
@@ -287,8 +297,8 @@ function matchTitleBeforeGreeting(blocks, firstIdx) {
     return null;
   }
 
-  const nextIdx = skipBlankBlocks(blocks, firstIdx + 1);
-  const nextIsGreeting = nextIdx < blocks.length && isGreetingLine(blocks[nextIdx].text);
+  const nextIndex = skipBlankBlocks(blocks, firstNonBlankIndex + 1);
+  const nextIsGreeting = nextIndex < blocks.length && isGreetingLine(blocks[nextIndex].text);
   const looksLikeTitleHeading =
     /^[A-Z0-9\s#&'—–-]+$/.test(firstBlock.text) ||
     /\b(?:khc\s*email\s*#?\d+|staff\s*email|kickoff\s*reminder|social\s*media|communication\s*plan)\b/i.test(
@@ -298,13 +308,13 @@ function matchTitleBeforeGreeting(blocks, firstIdx) {
 
   return {
     subject: firstBlock.text.trim(),
-    bodyBlocks: blocks.slice(firstIdx + 1),
+    bodyBlocks: blocks.slice(firstNonBlankIndex + 1),
   };
 }
 
 function extractSubjectAndBodyBlocks(blocks, context = {}) {
-  const firstIdx = skipBlankBlocks(blocks, 0);
-  if (firstIdx >= blocks.length) {
+  const firstNonBlankIndex = skipBlankBlocks(blocks, 0);
+  if (firstNonBlankIndex >= blocks.length) {
     return {
       subject: buildFallbackEmailSubject(context.schoolName, context.templateName),
       bodyBlocks: [],
@@ -312,30 +322,34 @@ function extractSubjectAndBodyBlocks(blocks, context = {}) {
   }
 
   return (
-    matchLeadingSubject(blocks, firstIdx) ||
-    matchPackageHeaderBlock(blocks, firstIdx) ||
-    matchTitleBeforeGreeting(blocks, firstIdx) || {
+    matchLeadingSubject(blocks, firstNonBlankIndex) ||
+    matchPackageHeaderBlock(blocks, firstNonBlankIndex) ||
+    matchTitleBeforeGreeting(blocks, firstNonBlankIndex) || {
       subject: buildFallbackEmailSubject(context.schoolName, context.templateName),
-      bodyBlocks: blocks.slice(firstIdx),
+      bodyBlocks: blocks.slice(firstNonBlankIndex),
     }
   );
 }
 
-function getRunInlineStyles(runEl) {
-  let rPr = null;
-  for (let child = runEl.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType === 1 && child.namespaceURI === W_NS && child.localName === "rPr") {
-      rPr = child;
+function getRunInlineStyles(runElement) {
+  let runPropertiesElement = null;
+  for (let child = runElement.firstChild; child; child = child.nextSibling) {
+    if (
+      child.nodeType === 1 &&
+      child.namespaceURI === WORD_XML_NAMESPACE &&
+      child.localName === "rPr"
+    ) {
+      runPropertiesElement = child;
       break;
     }
   }
-  if (!rPr) return "";
+  if (!runPropertiesElement) return "";
 
   const styles = [];
-  for (let child = rPr.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
-    const val = getWAttr(child, "val");
-    const isOff = val === "0" || val === "false" || val === "none";
+  for (let child = runPropertiesElement.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1 || child.namespaceURI !== WORD_XML_NAMESPACE) continue;
+    const attributeValue = getWAttr(child, "val");
+    const isOff = attributeValue === "0" || attributeValue === "false" || attributeValue === "none";
 
     if (child.localName === "b" && !isOff) {
       styles.push("font-weight:700");
@@ -343,17 +357,17 @@ function getRunInlineStyles(runEl) {
       styles.push("font-style:italic");
     } else if (child.localName === "u" && !isOff) {
       styles.push("text-decoration:underline");
-    } else if (child.localName === "color" && /^[0-9a-fA-F]{6}$/.test(val)) {
-      const upper = val.toUpperCase();
-      if (upper !== "000000" && upper !== "AUTO") {
-        styles.push(`color:#${upper}`);
+    } else if (child.localName === "color" && /^[0-9a-fA-F]{6}$/.test(attributeValue)) {
+      const upperHexColor = attributeValue.toUpperCase();
+      if (upperHexColor !== "000000" && upperHexColor !== "AUTO") {
+        styles.push(`color:#${upperHexColor}`);
       }
-    } else if (child.localName === "sz" && /^\d+$/.test(val)) {
-      const halfPts = Number(val);
+    } else if (child.localName === "sz" && /^\d+$/.test(attributeValue)) {
+      const halfPoints = Number(attributeValue);
       // Skip 10pt-13pt body sizes so the email wrapper's 11pt base governs normal prose
-      if (halfPts < 20 || halfPts > 26) {
-        const pt = (halfPts / 2).toFixed(1).replace(/\.0$/, "");
-        styles.push(`font-size:${pt}pt`);
+      if (halfPoints < 20 || halfPoints > 26) {
+        const fontSizePoints = (halfPoints / 2).toFixed(1).replace(/\.0$/, "");
+        styles.push(`font-size:${fontSizePoints}pt`);
       }
     }
   }
@@ -361,66 +375,86 @@ function getRunInlineStyles(runEl) {
   return styles.join(";");
 }
 
-function getParagraphListInfo(pEl, numberingMap) {
-  const numPr = pEl.getElementsByTagNameNS(W_NS, "numPr")[0];
-  if (!numPr) return null;
-  const numIdEl = numPr.getElementsByTagNameNS(W_NS, "numId")[0];
-  const ilvlEl = numPr.getElementsByTagNameNS(W_NS, "ilvl")[0];
-  const numId = numIdEl ? getWAttr(numIdEl, "val") : "";
-  const ilvl = (ilvlEl ? getWAttr(ilvlEl, "val") : "") || "0";
-  if (!numId || numId === "0") return null;
-  const tag = numberingMap.get(`${numId}:${ilvl}`) || numberingMap.get(`${numId}:0`) || "ul";
-  return { tag, numId, ilvl };
+function getParagraphListInfo(paragraphElement, numberingMap) {
+  const numberingPropsElement = paragraphElement.getElementsByTagNameNS(
+    WORD_XML_NAMESPACE,
+    "numPr"
+  )[0];
+  if (!numberingPropsElement) return null;
+  const numberingIdElement = numberingPropsElement.getElementsByTagNameNS(
+    WORD_XML_NAMESPACE,
+    "numId"
+  )[0];
+  const indentLevelElement = numberingPropsElement.getElementsByTagNameNS(
+    WORD_XML_NAMESPACE,
+    "ilvl"
+  )[0];
+  const numberingId = numberingIdElement ? getWAttr(numberingIdElement, "val") : "";
+  const indentLevel = (indentLevelElement ? getWAttr(indentLevelElement, "val") : "") || "0";
+  if (!numberingId || numberingId === "0") return null;
+  const tag =
+    numberingMap.get(`${numberingId}:${indentLevel}`) ||
+    numberingMap.get(`${numberingId}:0`) ||
+    "ul";
+  return { tag, numId: numberingId, ilvl: indentLevel };
 }
 
-function getParagraphAlignment(pEl) {
-  const pPr = pEl.getElementsByTagNameNS(W_NS, "pPr")[0];
-  if (!pPr) return "";
-  const jc = pPr.getElementsByTagNameNS(W_NS, "jc")[0];
-  const val = jc ? getWAttr(jc, "val").toLowerCase() : "";
-  if (val === "center" || val === "right") return val;
+function getParagraphAlignment(paragraphElement) {
+  const paragraphPropsElement = paragraphElement.getElementsByTagNameNS(
+    WORD_XML_NAMESPACE,
+    "pPr"
+  )[0];
+  if (!paragraphPropsElement) return "";
+  const justificationElement = paragraphPropsElement.getElementsByTagNameNS(
+    WORD_XML_NAMESPACE,
+    "jc"
+  )[0];
+  const alignmentValue = justificationElement
+    ? getWAttr(justificationElement, "val").toLowerCase()
+    : "";
+  if (alignmentValue === "center" || alignmentValue === "right") return alignmentValue;
   return "";
 }
 
-async function resolveInlineImageCid(ctx, rId) {
-  if (!rId) return null;
-  const rel = ctx.relsMap.get(rId);
-  if (!rel || !rel.target) return null;
-  const zipPath = resolveWordMediaZipPath(rel.target);
+async function resolveInlineImageCid(conversionContext, relationshipId) {
+  if (!relationshipId) return null;
+  const relationship = conversionContext.relsMap.get(relationshipId);
+  if (!relationship || !relationship.target) return null;
+  const zipPath = resolveWordMediaZipPath(relationship.target);
   if (!zipPath) return null;
 
-  if (ctx.mediaPathToCid.has(zipPath)) {
-    return ctx.mediaPathToCid.get(zipPath);
+  if (conversionContext.mediaPathToCid.has(zipPath)) {
+    return conversionContext.mediaPathToCid.get(zipPath);
   }
 
-  const mediaEntry = ctx.zip.file(zipPath);
+  const mediaEntry = conversionContext.zip.file(zipPath);
   if (!mediaEntry) return null;
   const mediaBytes = await mediaEntry.async("uint8array");
-  const cid = `img${ctx.inlineAttachments.length + 1}`;
-  const fileName = zipPath.split("/").pop() || `${cid}.png`;
+  const contentId = `img${conversionContext.inlineAttachments.length + 1}`;
+  const fileName = zipPath.split("/").pop() || `${contentId}.png`;
   const contentType = getMimeTypeForFilename(fileName);
   const contentBytes = uint8ArrayToBase64(mediaBytes);
 
-  ctx.mediaPathToCid.set(zipPath, cid);
-  ctx.inlineAttachments.push({
+  conversionContext.mediaPathToCid.set(zipPath, contentId);
+  conversionContext.inlineAttachments.push({
     "@odata.type": "#microsoft.graph.fileAttachment",
     name: fileName,
     contentType,
-    contentId: cid,
+    contentId,
     isInline: true,
     contentBytes,
   });
-  ctx.previewDataUris[cid] = `data:${contentType};base64,${contentBytes}`;
-  return cid;
+  conversionContext.previewDataUris[contentId] = `data:${contentType};base64,${contentBytes}`;
+  return contentId;
 }
 
-async function renderRunHtml(ctx, runEl) {
-  const css = getRunInlineStyles(runEl);
+async function renderRunHtml(conversionContext, runElement) {
+  const inlineCss = getRunInlineStyles(runElement);
   const innerParts = [];
   let hasText = false;
 
-  for (let child = runEl.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
+  for (let child = runElement.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1 || child.namespaceURI !== WORD_XML_NAMESPACE) continue;
     if (child.localName === "t") {
       const text = child.textContent || "";
       if (text) {
@@ -428,32 +462,37 @@ async function renderRunHtml(ctx, runEl) {
         innerParts.push(escapeHtml(text));
       }
     } else if (child.localName === "br" || child.localName === "cr") {
-      const brType = getWAttr(child, "type");
-      if (!brType || brType === "textWrapping") {
+      const breakType = getWAttr(child, "type");
+      if (!breakType || breakType === "textWrapping") {
         innerParts.push("<br/>");
       }
     } else if (child.localName === "tab") {
       innerParts.push("&emsp;");
     } else if (child.localName === "drawing" || child.localName === "pict") {
-      const blips = child.getElementsByTagNameNS(A_NS, "blip");
-      const pictImgs = child.getElementsByTagNameNS(V_NS, "imagedata");
-      const rIds = [];
-      for (let b = 0; b < blips.length; b++) {
-        const rid = getXmlAttr(blips[b], R_NS, "r", "embed");
-        if (rid) rIds.push(rid);
+      const blipElements = child.getElementsByTagNameNS(DRAWINGML_NAMESPACE, "blip");
+      const vmlImageElements = child.getElementsByTagNameNS(VML_NAMESPACE, "imagedata");
+      const relationshipIds = [];
+      for (let blipIndex = 0; blipIndex < blipElements.length; blipIndex++) {
+        const relationshipId = getXmlAttr(
+          blipElements[blipIndex],
+          RELATIONSHIPS_NAMESPACE,
+          "r",
+          "embed"
+        );
+        if (relationshipId) relationshipIds.push(relationshipId);
       }
-      for (let p = 0; p < pictImgs.length; p++) {
-        const rid =
-          getXmlAttr(pictImgs[p], R_NS, "r", "id") ||
-          pictImgs[p].getAttribute("o:relid") ||
+      for (let vmlImageIndex = 0; vmlImageIndex < vmlImageElements.length; vmlImageIndex++) {
+        const relationshipId =
+          getXmlAttr(vmlImageElements[vmlImageIndex], RELATIONSHIPS_NAMESPACE, "r", "id") ||
+          vmlImageElements[vmlImageIndex].getAttribute("o:relid") ||
           "";
-        if (rid) rIds.push(rid);
+        if (relationshipId) relationshipIds.push(relationshipId);
       }
-      for (const rid of rIds) {
-        const cid = await resolveInlineImageCid(ctx, rid);
-        if (cid) {
+      for (const relationshipId of relationshipIds) {
+        const contentId = await resolveInlineImageCid(conversionContext, relationshipId);
+        if (contentId) {
           innerParts.push(
-            `<img src="cid:${escapeHtml(cid)}" alt="" style="max-width:600px;width:100%;height:auto;display:block;margin:12px 0;border:0;" />`
+            `<img src="cid:${escapeHtml(contentId)}" alt="" style="max-width:600px;width:100%;height:auto;display:block;margin:12px 0;border:0;" />`
           );
         }
       }
@@ -463,81 +502,97 @@ async function renderRunHtml(ctx, runEl) {
   const inner = innerParts.join("");
   if (!inner) return "";
   if (!hasText) return inner;
-  return css ? `<span style="${css}">${inner}</span>` : inner;
+  return inlineCss ? `<span style="${inlineCss}">${inner}</span>` : inner;
 }
 
-async function renderParagraphInnerHtml(ctx, pEl) {
-  const out = [];
-  for (let child = pEl.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
+async function renderParagraphInnerHtml(conversionContext, paragraphElement) {
+  const collectedParts = [];
+  for (let child = paragraphElement.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1 || child.namespaceURI !== WORD_XML_NAMESPACE) continue;
     if (child.localName === "r") {
-      out.push(await renderRunHtml(ctx, child));
+      collectedParts.push(await renderRunHtml(conversionContext, child));
     } else if (child.localName === "hyperlink") {
-      const rId = getXmlAttr(child, R_NS, "r", "id");
+      const relationshipId = getXmlAttr(child, RELATIONSHIPS_NAMESPACE, "r", "id");
       const anchor = getWAttr(child, "anchor");
-      const rel = rId ? ctx.relsMap.get(rId) : null;
-      const target = rel ? rel.target : anchor ? `#${anchor}` : "";
+      const relationship = relationshipId ? conversionContext.relsMap.get(relationshipId) : null;
+      const target = relationship ? relationship.target : anchor ? `#${anchor}` : "";
 
-      const unreplacedTarget = Object.values(HYPERLINK_PLACEHOLDER_TARGETS).some((ph) =>
-        target.toLowerCase().includes(ph.replace(/^https?:\/\//, ""))
+      const unreplacedTarget = Object.values(HYPERLINK_PLACEHOLDER_TARGETS).some((placeholderUrl) =>
+        target.toLowerCase().includes(placeholderUrl.replace(/^https?:\/\//, ""))
       );
       if (unreplacedTarget) {
-        ctx.addWarning(`Unreplaced link target (${target})`);
+        conversionContext.addWarning(`Unreplaced link target (${target})`);
       }
 
       const linkParts = [];
-      for (const r of getDirectChildRuns(child)) {
-        linkParts.push(await renderRunHtml(ctx, r));
+      for (const runElement of getDirectChildRuns(child)) {
+        linkParts.push(await renderRunHtml(conversionContext, runElement));
       }
       const linkInner = linkParts.join("");
       if (!linkInner) continue;
 
       if (target && isSafePreviewHref(target)) {
-        out.push(
+        collectedParts.push(
           `<a href="${escapeHtml(target)}" target="_blank" rel="noopener noreferrer" style="color:#1d4ed8;text-decoration:underline;">${linkInner}</a>`
         );
       } else {
-        out.push(linkInner);
+        collectedParts.push(linkInner);
       }
     } else if (child.localName === "smartTag" || child.localName === "ins") {
-      for (const r of getDirectChildRuns(child)) {
-        out.push(await renderRunHtml(ctx, r));
+      for (const runElement of getDirectChildRuns(child)) {
+        collectedParts.push(await renderRunHtml(conversionContext, runElement));
       }
     } else if (child.localName === "sdt") {
-      const contents = child.getElementsByTagNameNS(W_NS, "sdtContent");
-      for (let s = 0; s < contents.length; s++) {
-        for (const r of getDirectChildRuns(contents[s])) {
-          out.push(await renderRunHtml(ctx, r));
+      const contents = child.getElementsByTagNameNS(WORD_XML_NAMESPACE, "sdtContent");
+      for (let contentIndex = 0; contentIndex < contents.length; contentIndex++) {
+        for (const runElement of getDirectChildRuns(contents[contentIndex])) {
+          collectedParts.push(await renderRunHtml(conversionContext, runElement));
         }
       }
     }
   }
-  return out.join("");
+  return collectedParts.join("");
 }
 
-async function renderTableHtml(ctx, tblEl) {
+async function renderTableHtml(conversionContext, tableElement) {
   const rowsHtml = [];
-  for (let child = tblEl.firstChild; child; child = child.nextSibling) {
-    if (child.nodeType !== 1 || child.namespaceURI !== W_NS || child.localName !== "tr") {
+  for (let child = tableElement.firstChild; child; child = child.nextSibling) {
+    if (
+      child.nodeType !== 1 ||
+      child.namespaceURI !== WORD_XML_NAMESPACE ||
+      child.localName !== "tr"
+    ) {
       continue;
     }
     const cellsHtml = [];
-    for (let tc = child.firstChild; tc; tc = tc.nextSibling) {
-      if (tc.nodeType !== 1 || tc.namespaceURI !== W_NS || tc.localName !== "tc") {
+    for (
+      let cellElement = child.firstChild;
+      cellElement;
+      cellElement = cellElement.nextSibling
+    ) {
+      if (
+        cellElement.nodeType !== 1 ||
+        cellElement.namespaceURI !== WORD_XML_NAMESPACE ||
+        cellElement.localName !== "tc"
+      ) {
         continue;
       }
       const cellBlocks = [];
-      for (let n = tc.firstChild; n; n = n.nextSibling) {
-        if (n.nodeType !== 1 || n.namespaceURI !== W_NS) continue;
-        if (n.localName === "p") {
-          const pInner = await renderParagraphInnerHtml(ctx, n);
+      for (
+        let cellChild = cellElement.firstChild;
+        cellChild;
+        cellChild = cellChild.nextSibling
+      ) {
+        if (cellChild.nodeType !== 1 || cellChild.namespaceURI !== WORD_XML_NAMESPACE) continue;
+        if (cellChild.localName === "p") {
+          const paragraphInnerHtml = await renderParagraphInnerHtml(conversionContext, cellChild);
           cellBlocks.push(
-            pInner
-              ? `<p style="margin:0 0 8px 0;line-height:1.45;">${pInner}</p>`
+            paragraphInnerHtml
+              ? `<p style="margin:0 0 8px 0;line-height:1.45;">${paragraphInnerHtml}</p>`
               : `<p style="margin:0 0 8px 0;">&nbsp;</p>`
           );
-        } else if (n.localName === "tbl") {
-          cellBlocks.push(await renderTableHtml(ctx, n));
+        } else if (cellChild.localName === "tbl") {
+          cellBlocks.push(await renderTableHtml(conversionContext, cellChild));
         }
       }
       cellsHtml.push(
@@ -551,10 +606,10 @@ async function renderTableHtml(ctx, tblEl) {
   return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;margin:12px 0;width:100%;max-width:640px;">${rowsHtml.join("")}</table>`;
 }
 
-async function renderBodyBlocksToEmail(ctx, bodyBlocks) {
-  let endIdx = bodyBlocks.length;
-  while (endIdx > 0 && isBlankBlock(bodyBlocks[endIdx - 1])) {
-    endIdx--;
+async function renderBodyBlocksToEmail(conversionContext, bodyBlocks) {
+  let endIndex = bodyBlocks.length;
+  while (endIndex > 0 && isBlankBlock(bodyBlocks[endIndex - 1])) {
+    endIndex--;
   }
 
   const htmlFragments = [];
@@ -569,12 +624,12 @@ async function renderBodyBlocksToEmail(ctx, bodyBlocks) {
     }
   }
 
-  for (let i = 0; i < endIdx; i++) {
+  for (let i = 0; i < endIndex; i++) {
     const block = bodyBlocks[i];
     if (block.type === "tbl") {
       closeOpenList();
       consecutiveBlanks = 0;
-      htmlFragments.push(await renderTableHtml(ctx, block.el));
+      htmlFragments.push(await renderTableHtml(conversionContext, block.el));
       if (block.text) plainLines.push(block.text);
       continue;
     }
@@ -587,7 +642,7 @@ async function renderBodyBlocksToEmail(ctx, bodyBlocks) {
       continue;
     }
 
-    const innerHtml = await renderParagraphInnerHtml(ctx, block.el);
+    const innerHtml = await renderParagraphInnerHtml(conversionContext, block.el);
     if (!innerHtml) {
       closeOpenList();
       consecutiveBlanks++;
@@ -601,7 +656,7 @@ async function renderBodyBlocksToEmail(ctx, bodyBlocks) {
     consecutiveBlanks = 0;
     if (block.text) plainLines.push(block.text);
 
-    const listInfo = getParagraphListInfo(block.el, ctx.numberingMap);
+    const listInfo = getParagraphListInfo(block.el, conversionContext.numberingMap);
     if (listInfo) {
       if (openListTag !== listInfo.tag) {
         closeOpenList();
@@ -613,10 +668,10 @@ async function renderBodyBlocksToEmail(ctx, bodyBlocks) {
     }
 
     closeOpenList();
-    const align = getParagraphAlignment(block.el);
-    const alignCss = align ? `text-align:${align};` : "";
+    const alignment = getParagraphAlignment(block.el);
+    const alignmentCss = alignment ? `text-align:${alignment};` : "";
     htmlFragments.push(
-      `<p style="margin:0 0 12px 0;line-height:1.5;${alignCss}">${innerHtml}</p>`
+      `<p style="margin:0 0 12px 0;line-height:1.5;${alignmentCss}">${innerHtml}</p>`
     );
   }
   closeOpenList();
@@ -629,48 +684,57 @@ async function renderBodyBlocksToEmail(ctx, bodyBlocks) {
 
 async function convertMergedDocxToEmail(docxBytes, context = {}) {
   const zip = await JSZip.loadAsync(docxBytes);
-  const docFile = zip.file("word/document.xml");
-  if (!docFile) {
+  const documentXmlEntry = zip.file("word/document.xml");
+  if (!documentXmlEntry) {
     throw new Error("Merged .docx is missing word/document.xml.");
   }
 
-  const xmlDoc = new DOMParser().parseFromString(await docFile.async("string"), "application/xml");
-  assertNoXmlParseError(xmlDoc);
+  const xmlDocument = new DOMParser().parseFromString(
+    await documentXmlEntry.async("string"),
+    "application/xml"
+  );
+  assertNoXmlParseError(xmlDocument);
 
-  const relsFile = zip.file("word/_rels/document.xml.rels");
-  const relsMap = relsFile ? parseDocumentRelsMap(await relsFile.async("string")) : new Map();
+  const relsXmlEntry = zip.file("word/_rels/document.xml.rels");
+  const relationshipsMap = relsXmlEntry
+    ? parseDocumentRelsMap(await relsXmlEntry.async("string"))
+    : new Map();
 
-  const numFile = zip.file("word/numbering.xml");
-  const numberingMap = numFile ? parseNumberingFormats(await numFile.async("string")) : new Map();
+  const numberingXmlEntry = zip.file("word/numbering.xml");
+  const numberingMap = numberingXmlEntry
+    ? parseNumberingFormats(await numberingXmlEntry.async("string"))
+    : new Map();
 
-  const bodyEl = xmlDoc.getElementsByTagNameNS(W_NS, "body")[0];
-  const allBlocks = extractBodyBlocks(bodyEl);
+  const bodyElement = xmlDocument.getElementsByTagNameNS(WORD_XML_NAMESPACE, "body")[0];
+  const allBlocks = extractBodyBlocks(bodyElement);
   const { subject, bodyBlocks } = extractSubjectAndBodyBlocks(allBlocks, context);
 
   const warnings = [];
   const warningSet = new Set();
-  const ctx = {
+  const conversionContext = {
     zip,
-    relsMap,
+    relsMap: relationshipsMap,
     numberingMap,
     inlineAttachments: [],
     previewDataUris: Object.create(null),
     mediaPathToCid: new Map(),
-    addWarning(msg) {
-      if (msg && !warningSet.has(msg)) {
-        warningSet.add(msg);
-        warnings.push(msg);
+    addWarning(warningMessage) {
+      if (warningMessage && !warningSet.has(warningMessage)) {
+        warningSet.add(warningMessage);
+        warnings.push(warningMessage);
       }
     },
   };
 
-  const { htmlFragments, plainText } = await renderBodyBlocksToEmail(ctx, bodyBlocks);
+  const { htmlFragments, plainText } = await renderBodyBlocksToEmail(conversionContext, bodyBlocks);
   const allLeftovers = [
     ...(subject.match(MERGE_TOKEN_RE) || []),
     ...(plainText.match(MERGE_TOKEN_RE) || []),
   ];
   if (allLeftovers.length > 0) {
-    ctx.addWarning(`Unmerged tag(s): ${Array.from(new Set(allLeftovers)).join(", ")}`);
+    conversionContext.addWarning(
+      `Unmerged tag(s): ${Array.from(new Set(allLeftovers)).join(", ")}`
+    );
   }
 
   const htmlBody = [
@@ -688,27 +752,27 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
     subject,
     htmlBody,
     plainText,
-    inlineAttachments: ctx.inlineAttachments,
-    previewDataUris: ctx.previewDataUris,
+    inlineAttachments: conversionContext.inlineAttachments,
+    previewDataUris: conversionContext.previewDataUris,
     warnings,
   };
 }
 
 function buildPreviewHtmlWithInlineImages(htmlBody, previewDataUris) {
-  let out = String(htmlBody || "");
-  if (!previewDataUris) return out;
-  for (const [cid, dataUri] of Object.entries(previewDataUris)) {
-    const escapedCid = cid.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    out = out.replace(new RegExp(`(["'])cid:${escapedCid}\\1`, "g"), `$1${dataUri}$1`);
+  let renderedHtml = String(htmlBody || "");
+  if (!previewDataUris) return renderedHtml;
+  for (const [contentId, dataUri] of Object.entries(previewDataUris)) {
+    const escapedCid = contentId.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    renderedHtml = renderedHtml.replace(new RegExp(`(["'])cid:${escapedCid}\\1`, "g"), `$1${dataUri}$1`);
   }
-  return out;
+  return renderedHtml;
 }
 
 function encodeRfc2047Header(text) {
-  const s = String(text || "").replace(/[\r\n]+/g, " ").trim();
-  if (!s || /^[\x20-\x7e]*$/.test(s)) return s;
-  const b64 = uint8ArrayToBase64(utf8StringToBytes(s));
-  return `=?UTF-8?B?${b64}?=`;
+  const sanitizedHeader = String(text || "").replace(/[\r\n]+/g, " ").trim();
+  if (!sanitizedHeader || /^[\x20-\x7e]*$/.test(sanitizedHeader)) return sanitizedHeader;
+  const encodedBase64 = uint8ArrayToBase64(utf8StringToBytes(sanitizedHeader));
+  return `=?UTF-8?B?${encodedBase64}?=`;
 }
 
 function buildEmlFromQueueItem(item) {
@@ -719,7 +783,9 @@ function buildEmlFromQueueItem(item) {
     ? item.ccList
     : parseEmailAddressList(item.cc || "").valid;
   const inlineAttachments = Array.isArray(item.inlineAttachments) ? item.inlineAttachments : [];
-  const htmlB64 = wrapBase64Lines(uint8ArrayToBase64(utf8StringToBytes(item.htmlBody || "")));
+  const encodedHtmlBody = wrapBase64Lines(
+    uint8ArrayToBase64(utf8StringToBytes(item.htmlBody || ""))
+  );
 
   const headers = [
     `MIME-Version: 1.0`,
@@ -738,7 +804,7 @@ function buildEmlFromQueueItem(item) {
       `Content-Type: text/html; charset="UTF-8"`,
       `Content-Transfer-Encoding: base64`,
       ``,
-      htmlB64,
+      encodedHtmlBody,
       ``,
     ].join("\r\n");
   }
@@ -752,21 +818,21 @@ function buildEmlFromQueueItem(item) {
     `Content-Type: text/html; charset="UTF-8"`,
     `Content-Transfer-Encoding: base64`,
     ``,
-    htmlB64,
+    encodedHtmlBody,
   ];
 
-  for (const att of inlineAttachments) {
-    const safeName = String(att.name || "image.png").replace(/[\r\n"]/g, "");
-    const safeCid = String(att.contentId || "img1").replace(/[\r\n<>]/g, "");
-    const contentType = att.contentType || "image/png";
+  for (const attachment of inlineAttachments) {
+    const safeName = String(attachment.name || "image.png").replace(/[\r\n"]/g, "");
+    const safeContentId = String(attachment.contentId || "img1").replace(/[\r\n<>]/g, "");
+    const contentType = attachment.contentType || "image/png";
     lines.push(
       `--${boundary}`,
       `Content-Type: ${contentType}; name="${safeName}"`,
       `Content-Transfer-Encoding: base64`,
-      `Content-ID: <${safeCid}>`,
+      `Content-ID: <${safeContentId}>`,
       `Content-Disposition: inline; filename="${safeName}"`,
       ``,
-      wrapBase64Lines(att.contentBytes || "")
+      wrapBase64Lines(attachment.contentBytes || "")
     );
   }
 

@@ -1,23 +1,23 @@
 /* KHC Communication Merge Studio — Application Entrypoint & Event Wiring */
 
-function wireDropzone(el, onDropEntries, errorStatusId = "excelStatus") {
-  ["dragenter", "dragover"].forEach((evtName) => {
-    el.addEventListener(evtName, (e) => {
+function wireDropzone(dropzoneElement, onDropEntries, errorStatusId = "excelStatus") {
+  ["dragenter", "dragover"].forEach((eventName) => {
+    dropzoneElement.addEventListener(eventName, (e) => {
       e.preventDefault();
       e.stopPropagation();
-      el.classList.add("drag-over");
+      dropzoneElement.classList.add("drag-over");
     });
   });
 
-  ["dragleave", "drop"].forEach((evtName) => {
-    el.addEventListener(evtName, (e) => {
+  ["dragleave", "drop"].forEach((eventName) => {
+    dropzoneElement.addEventListener(eventName, (e) => {
       e.preventDefault();
       e.stopPropagation();
-      el.classList.remove("drag-over");
+      dropzoneElement.classList.remove("drag-over");
     });
   });
 
-  el.addEventListener("drop", async (e) => {
+  dropzoneElement.addEventListener("drop", async (e) => {
     try {
       const entries = await readDroppedItems(e.dataTransfer);
       await onDropEntries(entries);
@@ -31,9 +31,11 @@ function wireDropzone(el, onDropEntries, errorStatusId = "excelStatus") {
 function stepPreviewTemplate(delta) {
   const allTemplates = getOrderedTemplates({ includeDisabledGroups: true });
   if (allTemplates.length <= 1) return;
-  const curIdx = allTemplates.findIndex((t) => t.id === state.preview.templateId);
-  const nextIdx = (curIdx + delta + allTemplates.length) % allTemplates.length;
-  state.preview.templateId = allTemplates[nextIdx].id;
+  const currentIndex = allTemplates.findIndex(
+    (templateRecord) => templateRecord.id === state.preview.templateId
+  );
+  const nextIndex = (currentIndex + delta + allTemplates.length) % allTemplates.length;
+  state.preview.templateId = allTemplates[nextIndex].id;
   syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
 }
 
@@ -71,11 +73,11 @@ function installRuntimeCsp() {
   const isHttpOrigin = protocol === "http:" || protocol === "https:";
   const connectSrc = isHttpOrigin ? "'self'" : "'none'";
 
-  const csp = document.createElement("meta");
-  csp.httpEquiv = "Content-Security-Policy";
-  csp.content =
+  const cspMetaElement = document.createElement("meta");
+  cspMetaElement.httpEquiv = "Content-Security-Policy";
+  cspMetaElement.content =
     `default-src 'none'; script-src 'none'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: blob: data:; font-src 'self' file: blob: data:; connect-src ${connectSrc}; object-src 'none'; form-action 'none';`;
-  document.head.appendChild(csp);
+  document.head.appendChild(cspMetaElement);
 }
 
 function wireUploadInputs() {
@@ -83,12 +85,12 @@ function wireUploadInputs() {
     ingestFilesList(mapFileListEntries(files, true))
   );
   wireFileInput("zipBundleInput", "read .zip archive", async (files) => {
-    const f = files && files[0];
-    if (f) await ingestZipArchive(f, { syncStudio: true });
+    const selectedFile = files && files[0];
+    if (selectedFile) await ingestZipArchive(selectedFile, { syncStudio: true });
   });
   wireFileInput("excelInput", "read Excel file", async (files) => {
-    const f = files && files[0];
-    if (f) parseExcelBuffer(await f.arrayBuffer(), f.name);
+    const selectedFile = files && files[0];
+    if (selectedFile) parseExcelBuffer(await selectedFile.arrayBuffer(), selectedFile.name);
   });
   wireFileInput(
     "templatesInput",
@@ -118,9 +120,9 @@ function wireUploadInputs() {
     "templateStatus"
   );
 
-  const loadDefaultTemplatesBtn = document.getElementById("loadDefaultTemplatesBtn");
-  if (loadDefaultTemplatesBtn) {
-    loadDefaultTemplatesBtn.addEventListener("click", async () => {
+  const loadDefaultTemplatesButton = document.getElementById("loadDefaultTemplatesBtn");
+  if (loadDefaultTemplatesButton) {
+    loadDefaultTemplatesButton.addEventListener("click", async () => {
       try {
         await loadDefaultTemplates({ force: true, syncStudio: true });
       } catch (err) {
@@ -145,13 +147,13 @@ function wireUploadInputs() {
   wireDropzone(
     document.getElementById("templatesDropzone"),
     async (entries) => {
-      const tmplEntries = entries.filter((entry) => /\.(docx|zip)$/i.test(entry.file.name));
-      if (tmplEntries.length === 0) {
+      const templateEntries = entries.filter((entry) => /\.(docx|zip)$/i.test(entry.file.name));
+      if (templateEntries.length === 0) {
         showUploadError("Please drop Word (.docx) templates or a .zip here.", "templateStatus");
         return;
       }
       state.defaults.templatesLoadedByUser = true;
-      await ingestFilesList(tmplEntries);
+      await ingestFilesList(templateEntries);
     },
     "templateStatus"
   );
@@ -163,8 +165,8 @@ function wireTemplateGroupControls() {
     ["includeSecretaryTemplates", "secretary"],
     ["includeExtraTemplates", "extra"],
   ];
-  for (const [elId, groupKey] of groupCheckboxBindings) {
-    document.getElementById(elId).addEventListener("change", (e) => {
+  for (const [elementId, groupKey] of groupCheckboxBindings) {
+    document.getElementById(elementId).addEventListener("change", (e) => {
       state.groupToggles[groupKey] = e.target.checked;
       clearGeneratedOutputs();
       renderTemplateChecklists();
@@ -199,36 +201,36 @@ function wireTemplateGroupControls() {
 }
 
 function wireSchoolsTableEvents() {
-  const tbody = document.getElementById("schoolsTableBody");
-  tbody.addEventListener("click", (e) => {
-    const previewBtn = e.target.closest(".open-school-preview-btn");
-    if (previewBtn) {
-      openStudioForSchoolAndTemplate(Number(previewBtn.dataset.idx), null);
+  const tableBodyElement = document.getElementById("schoolsTableBody");
+  tableBodyElement.addEventListener("click", (e) => {
+    const previewButton = e.target.closest(".open-school-preview-btn");
+    if (previewButton) {
+      openStudioForSchoolAndTemplate(Number(previewButton.dataset.idx), null);
       renderSchoolPicker();
       return;
     }
 
-    const removeBtn = e.target.closest(".remove-school-row-btn");
-    if (removeBtn) {
-      removeSchoolFromBatch(Number(removeBtn.dataset.idx));
+    const removeButton = e.target.closest(".remove-school-row-btn");
+    if (removeButton) {
+      removeSchoolFromBatch(Number(removeButton.dataset.idx));
     }
   });
 }
 
 function wireLiveStudioEvents() {
   document.getElementById("previewSchoolSelect").addEventListener("change", (e) => {
-    const idx = Number(e.target.value);
-    if (!Number.isNaN(idx) && state.schools[idx] && state.schools[idx]._selected) {
-      state.preview.schoolIdx = idx;
+    const schoolIndex = Number(e.target.value);
+    if (!Number.isNaN(schoolIndex) && state.schools[schoolIndex] && state.schools[schoolIndex]._selected) {
+      state.preview.schoolIdx = schoolIndex;
       syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
       renderSchoolPicker();
     }
   });
 
   document.getElementById("previewTemplateSelect").addEventListener("change", (e) => {
-    const tid = e.target.value;
-    if (state.templates.has(tid)) {
-      state.preview.templateId = tid;
+    const templateId = e.target.value;
+    if (state.templates.has(templateId)) {
+      state.preview.templateId = templateId;
       syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
     }
   });
@@ -255,11 +257,14 @@ function wireLiveStudioEvents() {
   document.getElementById("outputFormatGroup").addEventListener("click", (e) => {
     const pill = e.target.closest(".format-pill[data-format]");
     if (!pill) return;
-    const fmt = pill.getAttribute("data-format");
-    if (fmt !== "docx" && fmt !== "pdf" && fmt !== "both") return;
-    state.outputFormat = fmt;
-    document.querySelectorAll("#outputFormatGroup .format-pill").forEach((btn) => {
-      btn.classList.toggle("active", btn.getAttribute("data-format") === fmt);
+    const selectedFormat = pill.getAttribute("data-format");
+    if (selectedFormat !== "docx" && selectedFormat !== "pdf" && selectedFormat !== "both") return;
+    state.outputFormat = selectedFormat;
+    document.querySelectorAll("#outputFormatGroup .format-pill").forEach((pillButton) => {
+      pillButton.classList.toggle(
+        "active",
+        pillButton.getAttribute("data-format") === selectedFormat
+      );
     });
     clearGeneratedOutputs();
     updateGenerateButtonState();
@@ -285,36 +290,39 @@ function wireOutputListEvents() {
   document.getElementById("saveToFolderBtn").addEventListener("click", saveDirectlyToFolder);
 
   document.getElementById("outputSchoolsList").addEventListener("click", async (e) => {
-    const previewGenBtn = e.target.closest(".preview-generated-docx");
-    if (previewGenBtn) {
-      const school = state.generatedSchools[Number(previewGenBtn.dataset.sidx)];
-      const fileObj = school?.files[Number(previewGenBtn.dataset.fidx)];
-      if (school && fileObj) {
-        if (fileObj.ext === "pdf") {
-          const pdfUrl = URL.createObjectURL(new Blob([fileObj.bytes], { type: PDF_MIME }));
+    const previewButton = e.target.closest(".preview-generated-docx");
+    if (previewButton) {
+      const school = state.generatedSchools[Number(previewButton.dataset.sidx)];
+      const generatedFile = school?.files[Number(previewButton.dataset.fidx)];
+      if (school && generatedFile) {
+        if (generatedFile.ext === "pdf") {
+          const pdfUrl = URL.createObjectURL(new Blob([generatedFile.bytes], { type: PDF_MIME }));
           window.open(pdfUrl, "_blank", "noopener,noreferrer");
           setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000);
         } else {
-          openStudioForSchoolAndTemplate(school.schoolIdx, fileObj.templateId);
+          openStudioForSchoolAndTemplate(school.schoolIdx, generatedFile.templateId);
         }
       }
       return;
     }
 
-    const singleBtn = e.target.closest(".download-single-docx");
-    if (singleBtn) {
-      const fileObj = state.generatedSchools[Number(singleBtn.dataset.sidx)]?.files[
-        Number(singleBtn.dataset.fidx)
+    const downloadButton = e.target.closest(".download-single-docx");
+    if (downloadButton) {
+      const generatedFile = state.generatedSchools[Number(downloadButton.dataset.sidx)]?.files[
+        Number(downloadButton.dataset.fidx)
       ];
-      if (fileObj) {
-        triggerBlobDownload(new Blob([fileObj.bytes], { type: fileObj.mime || DOCX_MIME }), fileObj.name);
+      if (generatedFile) {
+        triggerBlobDownload(
+          new Blob([generatedFile.bytes], { type: generatedFile.mime || DOCX_MIME }),
+          generatedFile.name
+        );
       }
       return;
     }
 
-    const schoolZipBtn = e.target.closest(".download-school-zip");
-    if (schoolZipBtn) {
-      const school = state.generatedSchools[Number(schoolZipBtn.dataset.sidx)];
+    const schoolZipButton = e.target.closest(".download-school-zip");
+    if (schoolZipButton) {
+      const school = state.generatedSchools[Number(schoolZipButton.dataset.sidx)];
       if (school) {
         triggerBlobDownload(await buildSchoolZipBlob(school), `${school.folderName}.zip`);
       }

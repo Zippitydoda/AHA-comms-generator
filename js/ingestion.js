@@ -13,12 +13,12 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
 
   // Filter out empty / blank School Name rows and snapshot original values for reset
   const validSchools = normalizedRows
-    .filter((r) => !isMissing(r["School Name"]) && cleanStr(r["School Name"]) !== "")
-    .map((r) => {
+    .filter((rawRow) => !isMissing(rawRow["School Name"]) && cleanStr(rawRow["School Name"]) !== "")
+    .map((rawRow) => {
       const schoolRow = {
-        ...r,
+        ...rawRow,
         _selected: false,
-        _original: { ...r },
+        _original: { ...rawRow },
         _modifiedCols: new Set(),
       };
       Object.defineProperty(schoolRow, "_dateCols", {
@@ -30,8 +30,10 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
       return schoolRow;
     });
 
-  const presentCols = new Set(orderedHeaders);
-  const missingCols = REQUIRED_EXCEL_COLUMNS.filter((c) => !presentCols.has(c));
+  const presentColumns = new Set(orderedHeaders);
+  const missingColumns = REQUIRED_EXCEL_COLUMNS.filter(
+    (requiredColumn) => !presentColumns.has(requiredColumn)
+  );
 
   state.schools = validSchools;
   state.preview.schoolIdx = -1;
@@ -39,10 +41,10 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
   state.schoolPicker.activeIndex = -1;
   state.schoolPicker.isOpen = false;
   state.schoolPicker.selectedOrder = [];
-  const searchInputEl = document.getElementById("schoolSearchInput");
-  if (searchInputEl) searchInputEl.value = "";
+  const searchInputElement = document.getElementById("schoolSearchInput");
+  if (searchInputElement) searchInputElement.value = "";
 
-  renderExcelLoadStatus(fileName, selectedSheetName, validSchools.length, missingCols);
+  renderExcelLoadStatus(fileName, selectedSheetName, validSchools.length, missingColumns);
   renderSchoolPicker();
   renderSchoolsTable();
   if (syncStudio) {
@@ -54,7 +56,9 @@ function shouldIgnorePath(relativePath) {
   const parts = String(relativePath || "").replace(/\\/g, "/").split("/");
   const base = parts[parts.length - 1];
   if (!base || base.startsWith("~$") || base.startsWith(".")) return true;
-  return parts.some((seg) => seg.toLowerCase() === "output" || seg === "__MACOSX");
+  return parts.some(
+    (pathSegment) => pathSegment.toLowerCase() === "output" || pathSegment === "__MACOSX"
+  );
 }
 
 function isPreferredExcelFilename(lowerName) {
@@ -138,29 +142,34 @@ async function ingestNormalizedEntries(descriptors, forcedCategory = null) {
   let reloadedExcel = false;
   let loadedDocxCount = 0;
 
-  for (const desc of descriptors) {
-    if (shouldIgnorePath(desc.path)) continue;
-    const lower = desc.name.toLowerCase();
+  for (const entryDescriptor of descriptors) {
+    if (shouldIgnorePath(entryDescriptor.path)) continue;
+    const lower = entryDescriptor.name.toLowerCase();
 
     if (lower.endsWith(".zip")) {
-      const zipBuf = await desc.readArrayBuffer();
-      const zipRes = await ingestZipArchive(
-        { arrayBuffer: async () => zipBuf },
+      const zipArrayBuffer = await entryDescriptor.readArrayBuffer();
+      const zipIngestResult = await ingestZipArchive(
+        { arrayBuffer: async () => zipArrayBuffer },
         { syncStudio: false }
       );
-      reloadedExcel = reloadedExcel || zipRes.reloadedExcel;
-      loadedDocxCount += zipRes.loadedDocxCount;
+      reloadedExcel = reloadedExcel || zipIngestResult.reloadedExcel;
+      loadedDocxCount += zipIngestResult.loadedDocxCount;
       continue;
     }
 
     if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
       if (!excelCandidate || isPreferredExcelFilename(lower)) {
-        excelCandidate = desc;
+        excelCandidate = entryDescriptor;
       }
     } else if (lower.endsWith(".docx")) {
       state.defaults.templatesLoadedByUser = true;
-      const buf = await desc.readArrayBuffer();
-      await validateAndRegisterTemplate(desc.name, buf, desc.path, forcedCategory);
+      const fileArrayBuffer = await entryDescriptor.readArrayBuffer();
+      await validateAndRegisterTemplate(
+        entryDescriptor.name,
+        fileArrayBuffer,
+        entryDescriptor.path,
+        forcedCategory
+      );
       loadedDocxCount++;
     }
   }
@@ -172,8 +181,8 @@ async function ingestNormalizedEntries(descriptors, forcedCategory = null) {
   }
 
   if (excelCandidate) {
-    const buf = await excelCandidate.readArrayBuffer();
-    parseExcelBuffer(buf, excelCandidate.name, { syncStudio: false });
+    const fileArrayBuffer = await excelCandidate.readArrayBuffer();
+    parseExcelBuffer(fileArrayBuffer, excelCandidate.name, { syncStudio: false });
     reloadedExcel = true;
   }
 
@@ -194,14 +203,14 @@ async function ingestFilesList(fileEntries, forcedCategory = null) {
 async function ingestZipArchive(zipFile, { syncStudio = true } = {}) {
   const zip = await JSZip.loadAsync(await zipFile.arrayBuffer());
   const descriptors = [];
-  for (const [rawRelPath, entry] of Object.entries(zip.files)) {
-    const relPath = rawRelPath.replace(/\\/g, "/");
+  for (const [rawRelativePath, entry] of Object.entries(zip.files)) {
+    const relativePath = rawRelativePath.replace(/\\/g, "/");
     if (entry.dir) continue;
-    const baseName = relPath.split("/").pop();
+    const baseName = relativePath.split("/").pop();
     if (!baseName) continue;
     descriptors.push({
       name: baseName,
-      path: relPath,
+      path: relativePath,
       readArrayBuffer: () => entry.async("arraybuffer"),
     });
   }
@@ -221,14 +230,14 @@ async function readDroppedItems(dataTransfer) {
   async function traverseEntry(entry, prefix = "") {
     if (!entry) return;
     if (entry.isFile) {
-      const file = await new Promise((res, rej) => entry.file(res, rej));
+      const file = await new Promise((resolve, reject) => entry.file(resolve, reject));
       results.push({ file, path: prefix + file.name });
     } else if (entry.isDirectory) {
       if (entry.name.toLowerCase() === "output" || entry.name === "__MACOSX") return;
       const reader = entry.createReader();
       let batch = [];
       do {
-        batch = await new Promise((res, rej) => reader.readEntries(res, rej));
+        batch = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
         for (const child of batch) {
           await traverseEntry(child, `${prefix}${entry.name}/`);
         }
@@ -237,7 +246,9 @@ async function readDroppedItems(dataTransfer) {
   }
 
   if (items.length > 0 && typeof items[0].webkitGetAsEntry === "function") {
-    const entries = items.map((it) => it.webkitGetAsEntry()).filter(Boolean);
+    const entries = items
+      .map((transferItem) => transferItem.webkitGetAsEntry())
+      .filter(Boolean);
     for (const entry of entries) {
       await traverseEntry(entry);
     }
@@ -281,7 +292,7 @@ async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
       const slice = manifest.templates.slice(i, i + batchSize);
       const buffers = await Promise.all(
         slice.map(async (item) => {
-          const buf = await loadDefaultAssetBuffer(item);
+          const fileArrayBuffer = await loadDefaultAssetBuffer(item);
           fetchedCount++;
           if (force || !state.defaults.templatesLoadedByUser) {
             showUploadInfo(
@@ -289,7 +300,7 @@ async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
               "templateStatus"
             );
           }
-          return { item, buf };
+          return { item, fileArrayBuffer };
         })
       );
       loadedAssets.push(...buffers);
@@ -299,11 +310,11 @@ async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
       return false;
     }
 
-    for (const { item, buf } of loadedAssets) {
+    for (const { item, fileArrayBuffer } of loadedAssets) {
       if (!force && state.defaults.templatesLoadedByUser) {
         return false;
       }
-      await validateAndRegisterTemplate(item.name, buf, item.path, item.category);
+      await validateAndRegisterTemplate(item.name, fileArrayBuffer, item.path, item.category);
     }
 
     state.defaults.templatesAreDefault = true;
