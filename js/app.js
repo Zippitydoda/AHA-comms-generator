@@ -285,7 +285,10 @@ async function downloadCurrentPreviewPdf() {
         })
       : new Uint8Array(tmpl.buf);
 
-    const pdfBytes = await generatePdfFromDocxBytes(docxBytes);
+    const stripEmailHeaderBlock =
+      typeof isSchoolEmailPdfHeaderStripTarget === "function" &&
+      isSchoolEmailPdfHeaderStripTarget(tmpl);
+    const pdfBytes = await generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock });
     const blob = new Blob([pdfBytes], { type: PDF_MIME });
     triggerBlobDownload(blob, spec.pdfOutputName);
   } catch (err) {
@@ -378,7 +381,10 @@ async function runGeneration() {
 
         if (includePdf) {
           progressText.textContent = `Rendering PDF ${mergeInfo.schoolName} — ${spec.pdfOutputName}...`;
-          const pdfBytes = await generatePdfFromDocxBytes(docxBytes);
+          const stripEmailHeaderBlock =
+            typeof isSchoolEmailPdfHeaderStripTarget === "function" &&
+            isSchoolEmailPdfHeaderStripTarget(tmpl);
+          const pdfBytes = await generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock });
           targetZipFolder.file(spec.pdfOutputName, pdfBytes);
           schoolFiles.push({
             name: spec.pdfOutputName,

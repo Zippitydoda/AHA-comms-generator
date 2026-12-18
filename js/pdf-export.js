@@ -115,10 +115,15 @@ function collectSectionLinkRects(sec, secRect) {
   return linkRects;
 }
 
-async function generatePdfFromDocxBytes(docxBytes) {
+async function generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock = false } = {}) {
   if (typeof window.html2canvas === "undefined" || !window.jspdf || !window.jspdf.jsPDF) {
     throw new Error("PDF libraries (html2canvas / jsPDF) are not loaded.");
   }
+
+  const renderBytes =
+    stripEmailHeaderBlock && typeof stripSchoolEmailHeaderBlockFromDocx === "function"
+      ? await stripSchoolEmailHeaderBlockFromDocx(docxBytes)
+      : docxBytes;
 
   const hostEl = document.createElement("div");
   hostEl.style.cssText =
@@ -130,7 +135,7 @@ async function generatePdfFromDocxBytes(docxBytes) {
   document.body.appendChild(hostEl);
 
   try {
-    await window.docx.renderAsync(docxBytes, bodyHost, styleHost, {
+    await window.docx.renderAsync(renderBytes, bodyHost, styleHost, {
       className: "docx",
       inWrapper: false,
       ignoreWidth: false,

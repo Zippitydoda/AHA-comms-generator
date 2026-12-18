@@ -1232,3 +1232,199 @@ test("9. Critical & Required fixes: error cells, strict URLs/dates, <w:sym> XSS,
     "2 TEMPLATE - FY27 Staff.docx"
   );
 });
+
+test("10. PDF export strips Email #1-#4 Subject header block on SCHOOL - Email 1..4 without altering .docx", async () => {
+  const { app, JSZip } = loadAppContext();
+
+  // 1. Verify target predicate matches only SCHOOL - Email 1..4 templates
+  for (let n = 1; n <= 4; n++) {
+    assert.equal(
+      app.isSchoolEmailPdfHeaderStripTarget({
+        name: `SCHOOL - Email ${n} - Mth00.docx`,
+        category: "school",
+      }),
+      true
+    );
+    assert.equal(
+      app.isSchoolEmailPdfHeaderStripTarget(`SCHOOL - Email ${n} - Mth00.docx`),
+      true
+    );
+  }
+  assert.equal(
+    app.isSchoolEmailPdfHeaderStripTarget({
+      name: "SCHOOL - Staff Email - Mon00.docx",
+      category: "school",
+    }),
+    false
+  );
+  assert.equal(
+    app.isSchoolEmailPdfHeaderStripTarget({
+      name: "SCHOOL - FY27 Social Media.docx",
+      category: "school",
+    }),
+    false
+  );
+  assert.equal(
+    app.isSchoolEmailPdfHeaderStripTarget({
+      name: "4 TEMPLATE - FY27 Save the Date.docx",
+      category: "secretary",
+    }),
+    false
+  );
+
+  // 2. Verify all 4 real templates strip cleanly for PDF while leaving .docx intact
+  const sampleRow = {
+    "School Name": "Cedar Creek Elementary",
+    "Comms Name": "Jordan Lee",
+    "Volunteer Name": "Pat Taylor",
+    "Friendly URL": "https://www2.heart.org/cedarcreek",
+    "Google Drive Folder Link": "https://drive.google.com/drive/folders/cedar",
+    "Kickoff Date": "2027-02-05",
+    "Donations Due Date": "2027-02-26",
+    "Save the Date": "2027-01-20",
+    "Mid Event": "2027-02-12",
+    "Last Chance": "2027-02-22",
+    Incentives: "Raise $50 for keychain\nTop class wins pizza party",
+    "Grab Bags": "Glow wristband grab bag",
+  };
+  const mergeInfo = app.buildReplacements(sampleRow);
+
+  let email1MergedBytes = null;
+  for (let n = 1; n <= 4; n++) {
+    const fileName = `SCHOOL - Email ${n} - Mth00.docx`;
+    const rawBuf = fs.readFileSync(path.join(SCHOOL_TMPL_DIR, fileName));
+    const mergedBytes = await app.generateMergedDocx(rawBuf, mergeInfo, { previewFast: false });
+
+    // Original .docx must retain the Email #N + Subject block
+    const mergedZip = await JSZip.loadAsync(mergedBytes);
+    const mergedParas = extractParagraphTexts(
+      await mergedZip.file("word/document.xml").async("string"),
+      app
+    );
+    const mergedNonEmpty = mergedParas.map((t) => t.trim()).filter(Boolean);
+    assert.match(
+      mergedNonEmpty[0],
+      new RegExp(`^Email\\s*#\\s*${n}\\s*:`, "i"),
+      `${fileName} .docx output should keep Email #${n} header`
+    );
+    assert.ok(
+      mergedNonEmpty.some((t) => /^Subject\s*:/i.test(t)),
+      `${fileName} .docx output should keep Subject line`
+    );
+
+    // Stripped PDF version must remove Email #N ... --- Subject ... --- and start at Hello Families
+    const strippedBytes = await app.stripSchoolEmailHeaderBlockFromDocx(mergedBytes);
+    const strippedZip = await JSZip.loadAsync(strippedBytes);
+    const strippedXml = await strippedZip.file("word/document.xml").async("string");
+    const strippedNonEmpty = extractParagraphTexts(strippedXml, app)
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    assert.match(
+      strippedNonEmpty[0],
+      /^Hello Families[,!]/i,
+      `${fileName} PDF-stripped output should start with Hello Families, got: ${strippedNonEmpty[0]}`
+    );
+    assert.equal(
+      strippedNonEmpty.some((t) => new RegExp(`^Email\\s*#\\s*${n}\\s*:`, "i").test(t)),
+      false,
+      `${fileName} PDF-stripped output must not include Email #${n}`
+    );
+    assert.equal(
+      strippedNonEmpty.some((t) => /^Subject\s*:/i.test(t) || /^[-—–_]{3,}$/.test(t)),
+      false,
+      `${fileName} PDF-stripped output must not include Subject or divider lines`
+    );
+    assert.ok(
+      strippedNonEmpty.some((t) => t.includes("Raise $50 for keychain")),
+      `${fileName} PDF-stripped output should preserve merged incentives`
+    );
+    if (n === 3 || n === 4) {
+      assert.ok(
+        strippedNonEmpty.some((t) => t.includes("Feb 26")),
+        `${fileName} PDF-stripped output should preserve Donations Due Date`
+      );
+    }
+
+    const relsPath = Object.keys(strippedZip.files).find((p) =>
+      /^word\/_rels\/document\.xml\.rels$/i.test(p)
+    );
+    if (relsPath) {
+      const relsXml = await strippedZip.file(relsPath).async("string");
+      assert.ok(relsXml.includes("https://www2.heart.org/cedarcreek"));
+    }
+
+    if (n === 1) email1MergedBytes = mergedBytes;
+  }
+
+  // 3. Verify generatePdfFromDocxBytes honors stripEmailHeaderBlock flag
+  const capturedRenderInputs = [];
+  const makePdfDomEl = () => ({
+    style: {},
+    scrollHeight: 800,
+    appendChild: () => {},
+    remove: () => {},
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ top: 0, left: 0, width: 816, height: 800 }),
+    getContext: () => ({ fillStyle: "", fillRect: () => {}, drawImage: () => {} }),
+    toDataURL: () => "data:image/jpeg;base64,",
+    width: 0,
+    height: 0,
+  });
+
+  const origDocx = app.window.docx;
+  const origHtml2Canvas = app.window.html2canvas;
+  const origJspdf = app.window.jspdf;
+  const origBody = app.document.body;
+  const origCreateEl = app.document.createElement;
+
+  app.document.body = { appendChild: () => {} };
+  app.document.createElement = makePdfDomEl;
+  app.window.html2canvas = async () => ({ width: 816, height: 800 });
+  app.window.jspdf = {
+    jsPDF: function MockJsPdf() {
+      return {
+        addPage: () => {},
+        addImage: () => {},
+        link: () => {},
+        output: () => new ArrayBuffer(16),
+      };
+    },
+  };
+  app.window.docx = {
+    async renderAsync(renderBytes) {
+      capturedRenderInputs.push(renderBytes);
+    },
+  };
+
+  try {
+    await app.generatePdfFromDocxBytes(email1MergedBytes, { stripEmailHeaderBlock: true });
+    await app.generatePdfFromDocxBytes(email1MergedBytes, { stripEmailHeaderBlock: false });
+  } finally {
+    app.window.docx = origDocx;
+    app.window.html2canvas = origHtml2Canvas;
+    app.window.jspdf = origJspdf;
+    app.document.body = origBody;
+    app.document.createElement = origCreateEl;
+  }
+
+  assert.equal(capturedRenderInputs.length, 2);
+
+  const pdfStrippedZip = await JSZip.loadAsync(capturedRenderInputs[0]);
+  const pdfStrippedParas = extractParagraphTexts(
+    await pdfStrippedZip.file("word/document.xml").async("string"),
+    app
+  )
+    .map((t) => t.trim())
+    .filter(Boolean);
+  assert.match(pdfStrippedParas[0], /^Hello Families,/i);
+
+  const pdfUnstrippedZip = await JSZip.loadAsync(capturedRenderInputs[1]);
+  const pdfUnstrippedParas = extractParagraphTexts(
+    await pdfUnstrippedZip.file("word/document.xml").async("string"),
+    app
+  )
+    .map((t) => t.trim())
+    .filter(Boolean);
+  assert.match(pdfUnstrippedParas[0], /^Email\s*#\s*1\s*:/i);
+});

@@ -484,3 +484,114 @@ async function generateMergedDocx(templateBuffer, mergeInfo, options = {}) {
     compressionOptions: { level: 6 },
   });
 }
+
+function isSchoolEmailPdfHeaderStripTarget(tmplOrName) {
+  if (!tmplOrName) return false;
+  if (typeof tmplOrName === "object" && tmplOrName.category && tmplOrName.category !== "school") {
+    return false;
+  }
+  const fileName =
+    typeof tmplOrName === "string" ? tmplOrName.trim() : String(tmplOrName.name || "").trim();
+  if (!fileName) return false;
+  if (typeof tmplOrName === "object" && tmplOrName.category === "school") {
+    return /^(?:SCHOOL\s*-\s*)?Email\s*[1-4]\b/i.test(fileName);
+  }
+  return /^SCHOOL\s*-\s*Email\s*[1-4]\b/i.test(fileName);
+}
+
+function paragraphHasProtectedContent(pEl) {
+  return (
+    pEl.getElementsByTagNameNS("*", "sectPr").length > 0 ||
+    pEl.getElementsByTagNameNS("*", "drawing").length > 0 ||
+    pEl.getElementsByTagNameNS("*", "pict").length > 0
+  );
+}
+
+function stripSchoolEmailHeaderBlockFromXml(xmlString) {
+  const xmlDoc = new DOMParser().parseFromString(xmlString, "application/xml");
+  assertNoXmlParseError(xmlDoc);
+
+  const body = xmlDoc.getElementsByTagNameNS(W_NS, "body")[0];
+  if (!body) return xmlString;
+
+  const leadingParagraphs = [];
+  for (let child = body.firstChild; child && leadingParagraphs.length < 12; child = child.nextSibling) {
+    if (child.nodeType !== 1) continue;
+    if (child.namespaceURI === W_NS && child.localName === "p") {
+      leadingParagraphs.push(child);
+    } else {
+      break;
+    }
+  }
+  if (leadingParagraphs.length === 0) return xmlString;
+
+  const getTrimmed = (pEl) => String(pEl.textContent || "").replace(/\s+/g, " ").trim();
+  const startIdx = leadingParagraphs.findIndex((pEl) => getTrimmed(pEl) !== "");
+  if (startIdx === -1 || !/^Email\s*#\s*[1-4]\s*:/i.test(getTrimmed(leadingParagraphs[startIdx]))) {
+    return xmlString;
+  }
+
+  let firstDividerIdx = -1;
+  for (let i = startIdx + 1; i < leadingParagraphs.length; i++) {
+    if (/^[-—–_]{3,}$/.test(getTrimmed(leadingParagraphs[i]))) {
+      firstDividerIdx = i;
+      break;
+    }
+  }
+  if (firstDividerIdx === -1) return xmlString;
+
+  let secondDividerIdx = -1;
+  for (let i = firstDividerIdx + 1; i < leadingParagraphs.length; i++) {
+    if (/^[-—–_]{3,}$/.test(getTrimmed(leadingParagraphs[i]))) {
+      secondDividerIdx = i;
+      break;
+    }
+  }
+  if (secondDividerIdx === -1) return xmlString;
+
+  let hasSubject = false;
+  for (let i = firstDividerIdx + 1; i < secondDividerIdx; i++) {
+    if (/^Subject\s*:/i.test(getTrimmed(leadingParagraphs[i]))) {
+      hasSubject = true;
+      break;
+    }
+  }
+  if (!hasSubject) return xmlString;
+
+  for (let i = 0; i <= secondDividerIdx; i++) {
+    if (paragraphHasProtectedContent(leadingParagraphs[i])) {
+      return xmlString;
+    }
+  }
+
+  let removeThroughIdx = secondDividerIdx;
+  while (
+    removeThroughIdx + 1 < leadingParagraphs.length &&
+    getTrimmed(leadingParagraphs[removeThroughIdx + 1]) === "" &&
+    !paragraphHasProtectedContent(leadingParagraphs[removeThroughIdx + 1])
+  ) {
+    removeThroughIdx++;
+  }
+
+  for (let i = 0; i <= removeThroughIdx; i++) {
+    body.removeChild(leadingParagraphs[i]);
+  }
+
+  return serializeXmlWithProlog(xmlDoc, xmlString);
+}
+
+async function stripSchoolEmailHeaderBlockFromDocx(docxBytes) {
+  const zip = await JSZip.loadAsync(docxBytes);
+  const docPath = Object.keys(zip.files).find((p) => p.toLowerCase() === "word/document.xml");
+  if (!docPath) return docxBytes;
+
+  const originalXml = await zip.file(docPath).async("string");
+  const strippedXml = stripSchoolEmailHeaderBlockFromXml(originalXml);
+  if (strippedXml === originalXml) return docxBytes;
+
+  zip.file(docPath, strippedXml);
+  return zip.generateAsync({
+    type: "uint8array",
+    compression: "STORE",
+  });
+}
