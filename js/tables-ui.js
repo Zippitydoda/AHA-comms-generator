@@ -24,16 +24,18 @@ function buildTemplateChecklistItemHtml({
     .filter(Boolean)
     .join(" ");
   const interactiveAttrs = isLoaded
-    ? `data-template-id="${escapeHtml(id)}" role="button" tabindex="0"`
+    ? `data-template-id="${escapeHtml(id)}"`
     : "";
   const icon = isExtra ? "+" : isLoaded ? "✓" : "•";
+  const innerHtml = `
+        <span class="check-dot" aria-hidden="true">${icon}</span>
+        <span class="t-name">${escapeHtml(label)}</span>`;
 
   return `
       <li class="${classes}"
           ${interactiveAttrs}
           title="${escapeHtml(title)}">
-        <span class="check-dot" aria-hidden="true">${icon}</span>
-        <span class="t-name">${escapeHtml(label)}</span>
+        ${isLoaded ? `<button type="button" class="template-item-btn">${innerHtml}</button>` : innerHtml}
       </li>
     `;
 }

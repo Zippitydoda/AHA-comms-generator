@@ -492,6 +492,21 @@ code {
   white-space: nowrap;
 }
 
+.template-item-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
 /* Status Boxes */
 .status-box {
   margin-top: 0.85rem;
