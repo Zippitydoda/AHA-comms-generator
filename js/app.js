@@ -42,11 +42,7 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
   renderExcelLoadStatus(fileName, selectedSheetName, validSchools.length, missingCols);
   renderSchoolsTable();
   if (syncStudio) {
-    syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
-    updateGenerateButtonState();
-    if (typeof rebuildOutlookQueue === "function") {
-      rebuildOutlookQueue();
-    }
+    syncUiAfterDataChange({ reloadEditor: true, triggerRender: true });
   }
 }
 
@@ -109,27 +105,64 @@ async function validateAndRegisterTemplate(
   registerTemplateBuffer(fileName, arrayBuffer, relativePath, forcedCategory, cache);
 }
 
-async function ingestFilesList(fileEntries, forcedCategory = null) {
+function syncUiAfterDataChange({
+  reloadEditor = false,
+  triggerRender = true,
+  resetQueueOverrides = false,
+} = {}) {
+  renderTemplateChecklists();
+  if (typeof syncDefaultActionButtons === "function") {
+    syncDefaultActionButtons();
+  }
+  syncLiveStudioControls({ reloadEditor, triggerRender });
+  updateGenerateButtonState();
+  if (typeof rebuildOutlookQueue === "function") {
+    rebuildOutlookQueue(resetQueueOverrides ? { resetOverrides: true } : undefined);
+  }
+}
+
+function clearTemplatesState({ revokeBlobs = true } = {}) {
+  state.templates.clear();
+  state.preview.templateId = "";
+  state.preview.lastRenderedTemplateId = "";
+  clearGeneratedOutputs();
+  if (revokeBlobs) {
+    revokeActivePreviewBlobs();
+    const { renderEl, styleEl, fontStyleEl } = getPreviewStageContainers();
+    if (renderEl) renderEl.replaceChildren();
+    if (styleEl) styleEl.replaceChildren();
+    if (fontStyleEl) fontStyleEl.replaceChildren();
+  }
+}
+
+async function ingestNormalizedEntries(descriptors, forcedCategory = null) {
   let excelCandidate = null;
+  let reloadedExcel = false;
   let loadedDocxCount = 0;
 
-  for (const { file, path } of fileEntries) {
-    if (shouldIgnorePath(path)) continue;
-    const lower = file.name.toLowerCase();
+  for (const desc of descriptors) {
+    if (shouldIgnorePath(desc.path)) continue;
+    const lower = desc.name.toLowerCase();
 
     if (lower.endsWith(".zip")) {
-      await ingestZipArchive(file, { syncStudio: false });
+      const zipBuf = await desc.readArrayBuffer();
+      const zipRes = await ingestZipArchive(
+        { arrayBuffer: async () => zipBuf },
+        { syncStudio: false }
+      );
+      reloadedExcel = reloadedExcel || zipRes.reloadedExcel;
+      loadedDocxCount += zipRes.loadedDocxCount;
       continue;
     }
 
     if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
       if (!excelCandidate || isPreferredExcelFilename(lower)) {
-        excelCandidate = file;
+        excelCandidate = desc;
       }
     } else if (lower.endsWith(".docx")) {
       state.defaults.templatesLoadedByUser = true;
-      const buf = await file.arrayBuffer();
-      await validateAndRegisterTemplate(file.name, buf, path, forcedCategory);
+      const buf = await desc.readArrayBuffer();
+      await validateAndRegisterTemplate(desc.name, buf, desc.path, forcedCategory);
       loadedDocxCount++;
     }
   }
@@ -140,71 +173,46 @@ async function ingestFilesList(fileEntries, forcedCategory = null) {
     clearUploadStatus("templateStatus");
   }
 
-  let reloadedExcel = false;
   if (excelCandidate) {
-    const buf = await excelCandidate.arrayBuffer();
+    const buf = await excelCandidate.readArrayBuffer();
     parseExcelBuffer(buf, excelCandidate.name, { syncStudio: false });
     reloadedExcel = true;
   }
 
-  renderTemplateChecklists();
-  if (typeof syncDefaultActionButtons === "function") {
-    syncDefaultActionButtons();
-  }
-  syncLiveStudioControls({ reloadEditor: reloadedExcel, triggerRender: true });
-  updateGenerateButtonState();
-  if (typeof rebuildOutlookQueue === "function") {
-    rebuildOutlookQueue();
-  }
+  return { reloadedExcel, loadedDocxCount };
+}
+
+async function ingestFilesList(fileEntries, forcedCategory = null) {
+  const descriptors = (fileEntries || []).map(({ file, path }) => ({
+    name: file.name,
+    path: path || file.name,
+    readArrayBuffer: () => file.arrayBuffer(),
+  }));
+  const result = await ingestNormalizedEntries(descriptors, forcedCategory);
+  syncUiAfterDataChange({ reloadEditor: result.reloadedExcel, triggerRender: true });
+  return result;
 }
 
 async function ingestZipArchive(zipFile, { syncStudio = true } = {}) {
   const zip = await JSZip.loadAsync(await zipFile.arrayBuffer());
-  let excelEntry = null;
-  let loadedDocxCount = 0;
-
+  const descriptors = [];
   for (const [rawRelPath, entry] of Object.entries(zip.files)) {
     const relPath = rawRelPath.replace(/\\/g, "/");
-    if (entry.dir || shouldIgnorePath(relPath)) continue;
+    if (entry.dir) continue;
     const baseName = relPath.split("/").pop();
-    const lower = baseName.toLowerCase();
-
-    if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
-      if (!excelEntry || isPreferredExcelFilename(lower)) {
-        excelEntry = { baseName, entry };
-      }
-    } else if (lower.endsWith(".docx")) {
-      state.defaults.templatesLoadedByUser = true;
-      const buf = await entry.async("arraybuffer");
-      await validateAndRegisterTemplate(baseName, buf, relPath, null);
-      loadedDocxCount++;
-    }
+    if (!baseName) continue;
+    descriptors.push({
+      name: baseName,
+      path: relPath,
+      readArrayBuffer: () => entry.async("arraybuffer"),
+    });
   }
 
-  if (loadedDocxCount > 0) {
-    state.defaults.templatesLoadedByUser = true;
-    state.defaults.templatesAreDefault = false;
-    clearUploadStatus("templateStatus");
-  }
-
-  let reloadedExcel = false;
-  if (excelEntry) {
-    const buf = await excelEntry.entry.async("arraybuffer");
-    parseExcelBuffer(buf, excelEntry.baseName, { syncStudio: false });
-    reloadedExcel = true;
-  }
-
+  const result = await ingestNormalizedEntries(descriptors, null);
   if (syncStudio) {
-    renderTemplateChecklists();
-    if (typeof syncDefaultActionButtons === "function") {
-      syncDefaultActionButtons();
-    }
-    syncLiveStudioControls({ reloadEditor: reloadedExcel, triggerRender: true });
-    updateGenerateButtonState();
-    if (typeof rebuildOutlookQueue === "function") {
-      rebuildOutlookQueue();
-    }
+    syncUiAfterDataChange({ reloadEditor: result.reloadedExcel, triggerRender: true });
   }
+  return result;
 }
 
 // Traverse dropped folders recursively via webkitGetAsEntry
@@ -591,10 +599,7 @@ async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
   }
   if (force) {
     state.defaults.templatesLoadedByUser = false;
-    state.templates.clear();
-    state.preview.templateId = "";
-    state.preview.lastRenderedTemplateId = "";
-    clearGeneratedOutputs();
+    clearTemplatesState({ revokeBlobs: true });
     renderTemplateChecklists();
   }
 
@@ -647,12 +652,7 @@ async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
     clearUploadStatus("templateStatus");
 
     if (syncStudio) {
-      renderTemplateChecklists();
-      syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
-      updateGenerateButtonState();
-      if (typeof rebuildOutlookQueue === "function") {
-        rebuildOutlookQueue();
-      }
+      syncUiAfterDataChange({ reloadEditor: false, triggerRender: true });
     }
     return true;
   } catch (err) {
@@ -684,12 +684,7 @@ async function loadDefaultUploads() {
   }
 
   if (loadedTemplates) {
-    renderTemplateChecklists();
-    syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
-    updateGenerateButtonState();
-    if (typeof rebuildOutlookQueue === "function") {
-      rebuildOutlookQueue();
-    }
+    syncUiAfterDataChange({ reloadEditor: false, triggerRender: true });
   }
 
   if (typeof syncDefaultActionButtons === "function") {
@@ -807,27 +802,15 @@ async function initApp() {
   });
 
   document.getElementById("clearTemplatesBtn").addEventListener("click", () => {
-    state.templates.clear();
-    state.preview.templateId = "";
-    state.preview.lastRenderedTemplateId = "";
     state.defaults.templatesLoadedByUser = true;
     state.defaults.templatesAreDefault = false;
-    clearGeneratedOutputs();
+    clearTemplatesState({ revokeBlobs: true });
     clearUploadStatus("templateStatus");
-    revokeActivePreviewBlobs();
-    const { renderEl, styleEl, fontStyleEl } = getPreviewStageContainers();
-    if (renderEl) renderEl.replaceChildren();
-    if (styleEl) styleEl.replaceChildren();
-    if (fontStyleEl) fontStyleEl.replaceChildren();
-    renderTemplateChecklists();
-    if (typeof syncDefaultActionButtons === "function") {
-      syncDefaultActionButtons();
-    }
-    syncLiveStudioControls({ reloadEditor: false, triggerRender: false });
-    updateGenerateButtonState();
-    if (typeof rebuildOutlookQueue === "function") {
-      rebuildOutlookQueue({ resetOverrides: true });
-    }
+    syncUiAfterDataChange({
+      reloadEditor: false,
+      triggerRender: false,
+      resetQueueOverrides: true,
+    });
   });
 
   // Drag-and-drop zones

@@ -531,7 +531,7 @@ function renderOutlookQueueSection() {
   updateOutlookQueueSummaryAndButtons();
 }
 
-function getSelectedValidatedQueuePayloads({ requireValidAll = true } = {}) {
+function getSelectedValidatedQueuePayloads() {
   const checked = state.outlookQueue.items.filter((it) => it.selected);
   if (checked.length === 0) {
     showOutlookQueueStatus("warn", "Select at least one email row in the Outlook Queue first.");
@@ -539,15 +539,18 @@ function getSelectedValidatedQueuePayloads({ requireValidAll = true } = {}) {
   }
 
   const nowMs = Date.now();
-  const invalid = [];
-  for (const item of checked) {
-    const v = validateOutlookQueueItem(item, state.outlookQueue.mode, nowMs);
-    if (!v.isValid) {
-      invalid.push(`${item.schoolName} (${formatChecklistShortLabel(item.templateName)}): ${v.blockingErrors.join(", ")}`);
-    }
-  }
+  const validated = checked.map((item) => ({
+    item,
+    validation: validateOutlookQueueItem(item, state.outlookQueue.mode, nowMs),
+  }));
+  const invalid = validated
+    .filter(({ validation }) => !validation.isValid)
+    .map(
+      ({ item, validation }) =>
+        `${item.schoolName} (${formatChecklistShortLabel(item.templateName)}): ${validation.blockingErrors.join(", ")}`
+    );
 
-  if (requireValidAll && invalid.length > 0) {
+  if (invalid.length > 0) {
     showOutlookQueueStatus(
       "err",
       `Fix ${invalid.length} selected row(s) before exporting: ${invalid.slice(0, 3).join(" | ")}${invalid.length > 3 ? " …" : ""}`
@@ -555,13 +558,10 @@ function getSelectedValidatedQueuePayloads({ requireValidAll = true } = {}) {
     return null;
   }
 
-  return checked.map((item) => ({
-    item,
-    validation: validateOutlookQueueItem(item, state.outlookQueue.mode, nowMs),
-  }));
+  return validated;
 }
 
-function buildQueueSummaryCsv(entries) {
+function buildQueueSummaryCsv(entries, { fileExt = "json" } = {}) {
   const header = [
     "Queue File",
     "Mode",
@@ -580,7 +580,7 @@ function buildQueueSummaryCsv(entries) {
 
   const rows = entries.map(({ item, validation }) =>
     [
-      `${item.slug}.json`,
+      `${item.slug}.${fileExt}`,
       state.outlookQueue.mode,
       item.schoolName,
       item.templateName,
@@ -601,7 +601,7 @@ function buildQueueSummaryCsv(entries) {
 
 async function saveOutlookQueueToOneDriveFolder() {
   if (typeof window.showDirectoryPicker !== "function") return;
-  const entries = getSelectedValidatedQueuePayloads({ requireValidAll: true });
+  const entries = getSelectedValidatedQueuePayloads();
   if (!entries) return;
 
   try {
@@ -637,65 +637,67 @@ async function saveOutlookQueueToOneDriveFolder() {
   }
 }
 
-async function downloadOutlookQueueZip() {
-  const entries = getSelectedValidatedQueuePayloads({ requireValidAll: true });
+async function downloadQueueZipArchive({
+  buildFiles,
+  zipFileName,
+  successMessage,
+  errorLabel,
+}) {
+  const entries = getSelectedValidatedQueuePayloads();
   if (!entries) return;
 
   try {
     const zip = new JSZip();
-    const queueFolder = zip.folder("Queue");
-    for (const { item } of entries) {
-      const payload = buildPowerAutomatePayloadForItem(item, state.outlookQueue.mode);
-      queueFolder.file(`${item.slug}.json`, JSON.stringify(payload, null, 2));
-    }
-    zip.file("Schedule_Summary.csv", buildQueueSummaryCsv(entries));
+    buildFiles(zip, entries);
 
     const blob = await zip.generateAsync({
       type: "blob",
       compression: "DEFLATE",
       compressionOptions: { level: 6 },
     });
-    triggerBlobDownload(blob, "KHC_Outlook_Queue.zip");
-    showOutlookQueueStatus(
-      "ok",
-      `Downloaded KHC_Outlook_Queue.zip (${entries.length} email JSON file${entries.length === 1 ? "" : "s"} + Schedule_Summary.csv).`
-    );
+    triggerBlobDownload(blob, zipFileName);
+    showOutlookQueueStatus("ok", successMessage(entries.length));
   } catch (err) {
-    console.error("Queue ZIP download failed:", err);
-    showOutlookQueueStatus("err", `Could not package Outlook queue ZIP: ${err.message || err}`);
+    console.error(`${errorLabel} failed:`, err);
+    showOutlookQueueStatus("err", `Could not ${errorLabel.toLowerCase()}: ${err.message || err}`);
   }
 }
 
-async function exportOutlookEmlDraftsZip() {
-  const entries = getSelectedValidatedQueuePayloads({ requireValidAll: true });
-  if (!entries) return;
+function downloadOutlookQueueZip() {
+  return downloadQueueZipArchive({
+    zipFileName: "KHC_Outlook_Queue.zip",
+    errorLabel: "Package Outlook queue ZIP",
+    buildFiles: (zip, entries) => {
+      const queueFolder = zip.folder("Queue");
+      for (const { item } of entries) {
+        const payload = buildPowerAutomatePayloadForItem(item, state.outlookQueue.mode);
+        queueFolder.file(`${item.slug}.json`, JSON.stringify(payload, null, 2));
+      }
+      zip.file("Schedule_Summary.csv", buildQueueSummaryCsv(entries, { fileExt: "json" }));
+    },
+    successMessage: (count) =>
+      `Downloaded KHC_Outlook_Queue.zip (${count} email JSON file${count === 1 ? "" : "s"} + Schedule_Summary.csv).`,
+  });
+}
 
-  try {
-    const zip = new JSZip();
-    for (const { item, validation } of entries) {
-      const emlContent = buildEmlFromQueueItem({
-        ...item,
-        toList: validation.toList,
-        ccList: validation.ccList,
-      });
-      zip.file(`${item.slug}.eml`, emlContent);
-    }
-    zip.file("Schedule_Manifest.csv", buildQueueSummaryCsv(entries));
-
-    const blob = await zip.generateAsync({
-      type: "blob",
-      compression: "DEFLATE",
-      compressionOptions: { level: 6 },
-    });
-    triggerBlobDownload(blob, "KHC_Outlook_EML_Drafts.zip");
-    showOutlookQueueStatus(
-      "ok",
-      `Exported ${entries.length} .eml draft${entries.length === 1 ? "" : "s"} + Schedule_Manifest.csv.`
-    );
-  } catch (err) {
-    console.error("EML ZIP export failed:", err);
-    showOutlookQueueStatus("err", `Could not export .eml drafts: ${err.message || err}`);
-  }
+function exportOutlookEmlDraftsZip() {
+  return downloadQueueZipArchive({
+    zipFileName: "KHC_Outlook_EML_Drafts.zip",
+    errorLabel: "Export .eml drafts",
+    buildFiles: (zip, entries) => {
+      for (const { item, validation } of entries) {
+        const emlContent = buildEmlFromQueueItem({
+          ...item,
+          toList: validation.toList,
+          ccList: validation.ccList,
+        });
+        zip.file(`${item.slug}.eml`, emlContent);
+      }
+      zip.file("Schedule_Manifest.csv", buildQueueSummaryCsv(entries, { fileExt: "eml" }));
+    },
+    successMessage: (count) =>
+      `Exported ${count} .eml draft${count === 1 ? "" : "s"} + Schedule_Manifest.csv.`,
+  });
 }
 
 function openOutlookEmailPreviewModal(itemId) {
@@ -735,7 +737,7 @@ function openOutlookEmailPreviewModal(itemId) {
       if (!shadow) {
         shadow = hostEl.attachShadow({ mode: "open" });
       }
-      shadow.innerHTML = `<style>:host{display:block;background:#ffffff;color:#1c1917;padding:20px;border-radius:8px;}</style>${renderedHtml}`;
+      shadow.innerHTML = `<style>:host{display:block;background:#ffffff;color:#1c1917;padding:20px;border-radius:8px;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:11pt;line-height:1.5;}</style>${renderedHtml}`;
     } else {
       hostEl.innerHTML = renderedHtml;
     }

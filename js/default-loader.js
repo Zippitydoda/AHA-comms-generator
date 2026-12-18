@@ -128,12 +128,3 @@ async function loadDefaultAssetBuffer(assetItem) {
     'Offline default bundle not found. Run "node scripts/build-defaults.js" or upload files manually.'
   );
 }
-
-const DEFAULT_LOADER_API = {
-  isFileProtocol,
-  encodeRelativeAssetPath,
-  base64ToArrayBuffer,
-  getDefaultManifest,
-  ensureFileProtocolDefaultBundle,
-  loadDefaultAssetBuffer,
-};

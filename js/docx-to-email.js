@@ -38,12 +38,7 @@ function uint8ArrayToBase64(bytes) {
 }
 
 function utf8StringToBytes(str) {
-  const utf8 = unescape(encodeURIComponent(String(str || "")));
-  const bytes = new Uint8Array(utf8.length);
-  for (let i = 0; i < utf8.length; i++) {
-    bytes[i] = utf8.charCodeAt(i);
-  }
-  return bytes;
+  return new TextEncoder().encode(String(str || ""));
 }
 
 function wrapBase64Lines(b64, lineLen = 76) {
@@ -338,10 +333,9 @@ function getRunInlineStyles(runEl) {
       break;
     }
   }
-  if (!rPr) return { css: "", hasUnderline: false };
+  if (!rPr) return "";
 
   const styles = [];
-  let hasUnderline = false;
   for (let child = rPr.firstChild; child; child = child.nextSibling) {
     if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
     const val = child.getAttributeNS(W_NS, "val") || child.getAttribute("w:val") || "";
@@ -353,7 +347,6 @@ function getRunInlineStyles(runEl) {
       styles.push("font-style:italic");
     } else if (child.localName === "u" && !isOff) {
       styles.push("text-decoration:underline");
-      hasUnderline = true;
     } else if (child.localName === "color" && /^[0-9a-fA-F]{6}$/.test(val)) {
       const upper = val.toUpperCase();
       if (upper !== "000000" && upper !== "AUTO") {
@@ -368,7 +361,7 @@ function getRunInlineStyles(runEl) {
     }
   }
 
-  return { css: styles.join(";"), hasUnderline };
+  return styles.join(";");
 }
 
 function getParagraphListInfo(pEl, numberingMap) {
@@ -458,8 +451,8 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
     return cid;
   }
 
-  async function renderRunHtml(runEl, inHyperlink = false) {
-    const { css, hasUnderline } = getRunInlineStyles(runEl);
+  async function renderRunHtml(runEl) {
+    const css = getRunInlineStyles(runEl);
     const innerParts = [];
     let hasText = false;
 
@@ -509,8 +502,7 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
     const inner = innerParts.join("");
     if (!inner) return "";
     if (!hasText) return inner;
-    const effectiveCss = inHyperlink && hasUnderline ? css : css;
-    return effectiveCss ? `<span style="${effectiveCss}">${inner}</span>` : inner;
+    return css ? `<span style="${css}">${inner}</span>` : inner;
   }
 
   async function renderParagraphInnerHtml(pEl) {
@@ -518,7 +510,7 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
     for (let child = pEl.firstChild; child; child = child.nextSibling) {
       if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
       if (child.localName === "r") {
-        out.push(await renderRunHtml(child, false));
+        out.push(await renderRunHtml(child));
       } else if (child.localName === "hyperlink") {
         const rId = child.getAttributeNS(R_NS, "id") || child.getAttribute("r:id") || "";
         const anchor = child.getAttributeNS(W_NS, "anchor") || child.getAttribute("w:anchor") || "";
@@ -532,7 +524,7 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
         const linkRuns = getDirectChildRuns(child);
         const linkParts = [];
         for (const r of linkRuns) {
-          linkParts.push(await renderRunHtml(r, true));
+          linkParts.push(await renderRunHtml(r));
         }
         const linkInner = linkParts.join("");
         if (!linkInner) continue;
@@ -546,13 +538,13 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
         }
       } else if (child.localName === "smartTag" || child.localName === "ins") {
         for (const r of getDirectChildRuns(child)) {
-          out.push(await renderRunHtml(r, false));
+          out.push(await renderRunHtml(r));
         }
       } else if (child.localName === "sdt") {
         const contents = child.getElementsByTagNameNS(W_NS, "sdtContent");
         for (let s = 0; s < contents.length; s++) {
           for (const r of getDirectChildRuns(contents[s])) {
-            out.push(await renderRunHtml(r, false));
+            out.push(await renderRunHtml(r));
           }
         }
       }
@@ -682,7 +674,7 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
     `<!DOCTYPE html>`,
     `<html>`,
     `<body style="margin:0;padding:0;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:11pt;color:#1c1917;line-height:1.5;">`,
-    `<div style="max-width:660px;margin:0;padding:0;">`,
+    `<div style="max-width:660px;margin:0;padding:0;font-family:Calibri,Arial,Helvetica,sans-serif;font-size:11pt;color:#1c1917;line-height:1.5;">`,
     ...htmlFragments,
     `</div>`,
     `</body>`,

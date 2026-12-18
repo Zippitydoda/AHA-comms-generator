@@ -97,7 +97,7 @@ function loadAppWithDefaults({ protocol = "file:", loadBundle = true, fetchImpl 
     Promise,
     console,
     Intl,
-    unescape,
+    TextEncoder,
     encodeURIComponent,
     setTimeout,
     clearTimeout,

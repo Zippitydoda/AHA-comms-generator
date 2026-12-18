@@ -83,6 +83,7 @@ function loadAppContext() {
     Promise,
     console,
     Intl,
+    TextEncoder,
     unescape,
     encodeURIComponent,
     setTimeout,
@@ -1427,4 +1428,54 @@ test("10. PDF export strips Email #1-#4 Subject header block on SCHOOL - Email 1
     .map((t) => t.trim())
     .filter(Boolean);
   assert.match(pdfUnstrippedParas[0], /^Email\s*#\s*1\s*:/i);
+});
+
+test("11. Dropping a .zip bundle into ingestFilesList propagates reloadedExcel and reloads editor", async () => {
+  const { app, XLSX, JSZip } = loadAppContext();
+
+  const wb = XLSX.utils.book_new();
+  const ws = XLSX.utils.aoa_to_sheet([
+    ["School Name", "Comms Name", "Friendly URL"],
+    ["Pinehurst Elementary", "Sam Rivera", "https://www2.heart.org/pinehurst"],
+  ]);
+  XLSX.utils.book_append_sheet(wb, ws, "Comms");
+  const excelBuf = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+
+  const sampleDocx = fs.readFileSync(
+    path.join(SCHOOL_TMPL_DIR, "SCHOOL - Email 1 - Mth00.docx")
+  );
+  const bundleZip = new JSZip();
+  bundleZip.file("Comms Merge.xlsx", excelBuf);
+  bundleZip.file("Templates/SCHOOL - Email 1 - Mth00.docx", sampleDocx);
+  const zipArrayBuf = await bundleZip.generateAsync({ type: "arraybuffer" });
+
+  const syncCalls = [];
+  const origSyncStudio = app.syncLiveStudioControls;
+  app.syncLiveStudioControls = (opts) => {
+    syncCalls.push(opts);
+    return origSyncStudio({ ...opts, triggerRender: false });
+  };
+
+  let ingestResult;
+  try {
+    ingestResult = await app.ingestFilesList([
+      {
+        file: {
+          name: "bundle.zip",
+          arrayBuffer: async () => zipArrayBuf,
+        },
+        path: "bundle.zip",
+      },
+    ]);
+  } finally {
+    app.syncLiveStudioControls = origSyncStudio;
+  }
+
+  assert.equal(ingestResult.reloadedExcel, true);
+  assert.equal(ingestResult.loadedDocxCount, 1);
+  assert.equal(app.state.schools.length, 1);
+  assert.equal(app.state.schools[0]["School Name"], "Pinehurst Elementary");
+  assert.ok(syncCalls.length >= 1);
+  assert.equal(syncCalls[syncCalls.length - 1].reloadEditor, true);
+  assert.equal(syncCalls[syncCalls.length - 1].triggerRender, true);
 });

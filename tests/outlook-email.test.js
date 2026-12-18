@@ -57,7 +57,7 @@ function loadEmailAppContext() {
     Promise,
     console,
     Intl,
-    unescape,
+    TextEncoder,
     encodeURIComponent,
     setTimeout,
     clearTimeout,
@@ -404,4 +404,27 @@ test("3. Queue metadata, Sent-column safeguards, UTC 0x3FEF, validation rules, P
   assert.ok(eml.includes('Content-Type: multipart/related; boundary="'));
   assert.ok(eml.includes("Content-ID: <img1>"));
   assert.ok(eml.includes("AQID"));
+
+  // Inner wrapper <div> carries base typography for Shadow DOM preview rendering
+  assert.match(
+    kickoffItem.htmlBody,
+    /<div style="[^"]*font-family:Calibri[^"]*font-size:11pt[^"]*">/i
+  );
+
+  // CSV formula-injection guard & EML vs JSON manifest filenames
+  assert.equal(app.buildCsvCell("=SUM(A1:A2)"), "\"'=SUM(A1:A2)\"");
+  assert.equal(app.buildCsvCell("+123"), "\"'+123\"");
+  assert.equal(app.buildCsvCell("-123"), "\"'-123\"");
+  assert.equal(app.buildCsvCell("@cmd"), "\"'@cmd\"");
+
+  const csvEntries = [
+    {
+      item: kickoffItem,
+      validation: app.validateOutlookQueueItem(kickoffItem, "draft", Date.UTC(2026, 0, 1)),
+    },
+  ];
+  const jsonCsv = app.buildQueueSummaryCsv(csvEntries);
+  const emlCsv = app.buildQueueSummaryCsv(csvEntries, { fileExt: "eml" });
+  assert.ok(jsonCsv.includes(`"${kickoffItem.slug}.json"`));
+  assert.ok(emlCsv.includes(`"${kickoffItem.slug}.eml"`));
 });

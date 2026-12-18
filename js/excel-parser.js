@@ -122,15 +122,10 @@ function selectWorksheetForMerge(workbook) {
   return firstVisible || names[0];
 }
 
-function detectExcelDateColumns(sheet, headerMetaOrHeaders, headerRowIdx = 0, bounds = null) {
+function detectExcelDateColumns(sheet, headerMeta, headerRowIdx = 0, bounds = null) {
   const range = bounds || getPopulatedSheetBounds(sheet);
-  let headerMeta = null;
-  if (headerMetaOrHeaders && !Array.isArray(headerMetaOrHeaders) && headerMetaOrHeaders.colDefs) {
-    headerMeta = headerMetaOrHeaders;
-  } else {
-    headerMeta = readHeaderColumns(sheet, headerRowIdx, range);
-  }
-  const headers = Array.isArray(headerMetaOrHeaders) ? headerMetaOrHeaders : headerMeta.orderedHeaders;
+  const { colDefs, orderedHeaders: headers } =
+    headerMeta || readHeaderColumns(sheet, headerRowIdx, range);
 
   const dateCols = new Set();
   for (const h of headers) {
@@ -141,7 +136,7 @@ function detectExcelDateColumns(sheet, headerMetaOrHeaders, headerRowIdx = 0, bo
   if (!range) return dateCols;
 
   for (let r = headerRowIdx + 1; r <= range.e.r; r++) {
-    for (const { c, canonical: header } of headerMeta.colDefs) {
+    for (const { c, canonical: header } of colDefs) {
       if (dateCols.has(header)) continue;
       const addr = XLSX.utils.encode_cell({ r, c });
       const cell = sheet[addr];
