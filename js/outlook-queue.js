@@ -291,6 +291,76 @@ function inferEmailMetaForTemplate(tmpl, row = null) {
   };
 }
 
+function setQueueItemOverride(itemId, field, value) {
+  const ov = state.outlookQueue.userOverrides.get(itemId) || {};
+  ov[field] = value;
+  state.outlookQueue.userOverrides.set(itemId, ov);
+}
+
+async function buildQueueItemForSchoolTemplate({
+  row,
+  schoolIdx,
+  mergeInfo,
+  tmpl,
+  usedSlugs,
+  seq,
+}) {
+  const cache = await getOrCreateTemplateCache(tmpl);
+  if (seq !== state.outlookQueue.buildSeq) return null;
+
+  const docxBytes = await generateMergedDocx(tmpl.buf, mergeInfo, {
+    previewFast: true,
+    cachedTemplate: cache,
+  });
+  const emailDoc = await convertMergedDocxToEmail(docxBytes, {
+    schoolName: mergeInfo.schoolName,
+    templateName: tmpl.name,
+  });
+  if (seq !== state.outlookQueue.buildSeq) return null;
+
+  const meta = inferEmailMetaForTemplate(tmpl, row);
+  const defaultRecipients = resolveDefaultRecipientsForRow(
+    row,
+    meta.recipientRole,
+    state.outlookQueue.ccVolunteer
+  );
+  const key = makeQueueOverrideKey(schoolIdx, tmpl.id);
+  const ov = state.outlookQueue.userOverrides.get(key) || {};
+
+  const item = {
+    id: key,
+    schoolIdx,
+    templateId: tmpl.id,
+    schoolName: mergeInfo.schoolName,
+    templateName: tmpl.name,
+    category: tmpl.category,
+    recipientRole: meta.recipientRole,
+    dateCol: meta.dateCol,
+    dateColUsed: meta.dateColUsed,
+    isAlreadySent: meta.isAlreadySent,
+    sentLabel: meta.sentLabel,
+    selected: ov.selected !== undefined ? Boolean(ov.selected) : !meta.isAlreadySent,
+    to: ov.to !== undefined ? ov.to : defaultRecipients.to,
+    cc: ov.cc !== undefined ? ov.cc : defaultRecipients.cc,
+    subject: ov.subject !== undefined ? ov.subject : emailDoc.subject,
+    sendDate: ov.sendDate !== undefined ? ov.sendDate : meta.isoDate,
+    sendTime: ov.sendTime !== undefined ? ov.sendTime : state.outlookQueue.defaultSendTime,
+    htmlBody: emailDoc.htmlBody,
+    plainText: emailDoc.plainText,
+    inlineAttachments: emailDoc.inlineAttachments,
+    previewDataUris: emailDoc.previewDataUris,
+    conversionWarnings: emailDoc.warnings,
+  };
+
+  item.slug = allocateUniqueKey(
+    buildQueueSlug(item),
+    usedSlugs,
+    (base, suffix) => `${base}-${suffix}`,
+    (s) => s
+  );
+  return item;
+}
+
 async function rebuildOutlookQueue({ resetOverrides = false } = {}) {
   syncOutlookTemplateSelectionDefaults();
   renderOutlookTemplateFilterChips();
@@ -324,61 +394,15 @@ async function rebuildOutlookQueue({ resetOverrides = false } = {}) {
 
       for (const tmpl of selectedTemplates) {
         if (seq !== state.outlookQueue.buildSeq) return state.outlookQueue.items;
-
-        const cache = await getOrCreateTemplateCache(tmpl);
-        if (seq !== state.outlookQueue.buildSeq) return state.outlookQueue.items;
-
-        const docxBytes = await generateMergedDocx(tmpl.buf, mergeInfo, {
-          previewFast: true,
-          cachedTemplate: cache,
-        });
-        const emailDoc = await convertMergedDocxToEmail(docxBytes, {
-          schoolName: mergeInfo.schoolName,
-          templateName: tmpl.name,
-        });
-        if (seq !== state.outlookQueue.buildSeq) return state.outlookQueue.items;
-
-        const meta = inferEmailMetaForTemplate(tmpl, row);
-        const defaultRecipients = resolveDefaultRecipientsForRow(
+        const item = await buildQueueItemForSchoolTemplate({
           row,
-          meta.recipientRole,
-          state.outlookQueue.ccVolunteer
-        );
-        const key = makeQueueOverrideKey(schoolIdx, tmpl.id);
-        const ov = state.outlookQueue.userOverrides.get(key) || {};
-
-        const item = {
-          id: key,
           schoolIdx,
-          templateId: tmpl.id,
-          schoolName: mergeInfo.schoolName,
-          templateName: tmpl.name,
-          category: tmpl.category,
-          recipientRole: meta.recipientRole,
-          dateCol: meta.dateCol,
-          dateColUsed: meta.dateColUsed,
-          isAlreadySent: meta.isAlreadySent,
-          sentLabel: meta.sentLabel,
-          selected: ov.selected !== undefined ? Boolean(ov.selected) : !meta.isAlreadySent,
-          to: ov.to !== undefined ? ov.to : defaultRecipients.to,
-          cc: ov.cc !== undefined ? ov.cc : defaultRecipients.cc,
-          subject: ov.subject !== undefined ? ov.subject : emailDoc.subject,
-          sendDate: ov.sendDate !== undefined ? ov.sendDate : meta.isoDate,
-          sendTime: ov.sendTime !== undefined ? ov.sendTime : state.outlookQueue.defaultSendTime,
-          htmlBody: emailDoc.htmlBody,
-          plainText: emailDoc.plainText,
-          inlineAttachments: emailDoc.inlineAttachments,
-          previewDataUris: emailDoc.previewDataUris,
-          conversionWarnings: emailDoc.warnings,
-        };
-
-        item.slug = allocateUniqueKey(
-          buildQueueSlug(item),
+          mergeInfo,
+          tmpl,
           usedSlugs,
-          (base, suffix) => `${base}-${suffix}`,
-          (s) => s
-        );
-
+          seq,
+        });
+        if (!item) return state.outlookQueue.items;
         nextItems.push(item);
       }
     }
@@ -515,6 +539,69 @@ function updateOutlookQueueSummaryAndButtons() {
   if (emlBtn) emlBtn.disabled = disableExport;
 }
 
+function buildOutlookQueueRowHtml(item, validation) {
+  const rowClasses = [
+    item.selected && !validation.isValid ? "is-invalid-row" : "",
+    item.isAlreadySent ? "is-sent-row" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
+  const shortTmpl = formatChecklistShortLabel(item.templateName).replace(/\.docx$/i, "");
+  const dateColBadge = item.dateColUsed
+    ? `<span class="mini-tag">${escapeHtml(item.dateColUsed)}</span>`
+    : item.dateCol
+      ? `<span class="mini-tag missing">${escapeHtml(item.dateCol)} (blank)</span>`
+      : `<span class="mini-tag missing">Manual / Draft</span>`;
+
+  return `
+    <tr data-queue-id="${escapeHtml(item.id)}" class="${rowClasses}">
+      <td class="col-check">
+        <input type="checkbox" class="outlook-row-check" data-qid="${escapeHtml(item.id)}" ${item.selected ? "checked" : ""} aria-label="Include ${escapeHtml(item.schoolName)} ${escapeHtml(shortTmpl)}" />
+      </td>
+      <td>
+        <div class="queue-school-cell">
+          <strong>${escapeHtml(item.schoolName)}</strong>
+          <span class="mini-meta">${escapeHtml(shortTmpl)}</span>
+          <span class="queue-role-hint">${item.recipientRole === "volunteer" ? "Volunteer-facing" : "Comms / Secretary"}</span>
+        </div>
+      </td>
+      <td>
+        <div class="queue-inputs-stack">
+          <label class="queue-inline-label">
+            <span>To</span>
+            <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="to" value="${escapeHtml(item.to)}" placeholder="recipient@school.edu" />
+          </label>
+          <label class="queue-inline-label">
+            <span>CC</span>
+            <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="cc" value="${escapeHtml(item.cc)}" placeholder="Optional CC" />
+          </label>
+        </div>
+      </td>
+      <td>
+        <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="subject" value="${escapeHtml(item.subject)}" placeholder="Email subject" />
+      </td>
+      <td>
+        <div class="queue-inputs-stack">
+          <div class="queue-date-row">
+            <input type="date" class="queue-input queue-date-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="sendDate" value="${escapeHtml(item.sendDate)}" />
+            <input type="time" class="queue-input queue-time-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="sendTime" value="${escapeHtml(item.sendTime)}" />
+          </div>
+          <div>${dateColBadge}</div>
+        </div>
+      </td>
+      <td class="outlook-status-cell">
+        ${buildOutlookStatusPillsHtml(item, validation)}
+      </td>
+      <td>
+        <button type="button" class="btn btn-ghost btn-sm open-outlook-preview-btn" data-qid="${escapeHtml(item.id)}">
+          Preview
+        </button>
+      </td>
+    </tr>
+  `;
+}
+
 function renderOutlookQueueSection() {
   const emptyEl = document.getElementById("outlookQueueEmptyState");
   const wrapEl = document.getElementById("outlookQueueTableWrap");
@@ -536,67 +623,8 @@ function renderOutlookQueueSection() {
 
   tbody.innerHTML = items
     .map((item) => {
-      const v = validateOutlookQueueItem(item, state.outlookQueue.mode, nowMs);
-      const rowClasses = [
-        item.selected && !v.isValid ? "is-invalid-row" : "",
-        item.isAlreadySent ? "is-sent-row" : "",
-      ]
-        .filter(Boolean)
-        .join(" ");
-
-      const shortTmpl = formatChecklistShortLabel(item.templateName).replace(/\.docx$/i, "");
-      const dateColBadge = item.dateColUsed
-        ? `<span class="mini-tag">${escapeHtml(item.dateColUsed)}</span>`
-        : item.dateCol
-          ? `<span class="mini-tag missing">${escapeHtml(item.dateCol)} (blank)</span>`
-          : `<span class="mini-tag missing">Manual / Draft</span>`;
-
-      return `
-        <tr data-queue-id="${escapeHtml(item.id)}" class="${rowClasses}">
-          <td class="col-check">
-            <input type="checkbox" class="outlook-row-check" data-qid="${escapeHtml(item.id)}" ${item.selected ? "checked" : ""} aria-label="Include ${escapeHtml(item.schoolName)} ${escapeHtml(shortTmpl)}" />
-          </td>
-          <td>
-            <div class="queue-school-cell">
-              <strong>${escapeHtml(item.schoolName)}</strong>
-              <span class="mini-meta">${escapeHtml(shortTmpl)}</span>
-              <span class="queue-role-hint">${item.recipientRole === "volunteer" ? "Volunteer-facing" : "Comms / Secretary"}</span>
-            </div>
-          </td>
-          <td>
-            <div class="queue-inputs-stack">
-              <label class="queue-inline-label">
-                <span>To</span>
-                <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="to" value="${escapeHtml(item.to)}" placeholder="recipient@school.edu" />
-              </label>
-              <label class="queue-inline-label">
-                <span>CC</span>
-                <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="cc" value="${escapeHtml(item.cc)}" placeholder="Optional CC" />
-              </label>
-            </div>
-          </td>
-          <td>
-            <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="subject" value="${escapeHtml(item.subject)}" placeholder="Email subject" />
-          </td>
-          <td>
-            <div class="queue-inputs-stack">
-              <div class="queue-date-row">
-                <input type="date" class="queue-input queue-date-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="sendDate" value="${escapeHtml(item.sendDate)}" />
-                <input type="time" class="queue-input queue-time-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="sendTime" value="${escapeHtml(item.sendTime)}" />
-              </div>
-              <div>${dateColBadge}</div>
-            </div>
-          </td>
-          <td class="outlook-status-cell">
-            ${buildOutlookStatusPillsHtml(item, v)}
-          </td>
-          <td>
-            <button type="button" class="btn btn-ghost btn-sm open-outlook-preview-btn" data-qid="${escapeHtml(item.id)}">
-              Preview
-            </button>
-          </td>
-        </tr>
-      `;
+      const validation = validateOutlookQueueItem(item, state.outlookQueue.mode, nowMs);
+      return buildOutlookQueueRowHtml(item, validation);
     })
     .join("");
 
@@ -821,7 +849,7 @@ function closeOutlookEmailPreviewModal() {
   state.outlookQueue.previewItemId = "";
 }
 
-function wireOutlookQueueEvents() {
+function wireOutlookToolbarControls() {
   const modeGroup = document.getElementById("outlookModeGroup");
   const defaultTimeInput = document.getElementById("outlookDefaultTimeInput");
   const ccVolunteerCheck = document.getElementById("outlookCcVolunteerCheck");
@@ -830,12 +858,9 @@ function wireOutlookQueueEvents() {
   const selectAllTmplBtn = document.getElementById("outlookSelectAllTemplatesBtn");
   const chipsList = document.getElementById("outlookTemplateChipsList");
   const selectAllItems = document.getElementById("selectAllOutlookItems");
-  const queueBody = document.getElementById("outlookQueueTableBody");
   const saveDirBtn = document.getElementById("saveQueueOneDriveBtn");
   const dlZipBtn = document.getElementById("downloadQueueZipBtn");
   const emlBtn = document.getElementById("downloadEmlZipBtn");
-  const modal = document.getElementById("emailPreviewModal");
-  const closeModalBtn = document.getElementById("closeEmailPreviewModalBtn");
 
   if (modeGroup) {
     modeGroup.addEventListener("click", (e) => {
@@ -924,56 +949,57 @@ function wireOutlookQueueEvents() {
       const checked = Boolean(e.target.checked);
       for (const item of state.outlookQueue.items) {
         item.selected = checked;
-        const ov = state.outlookQueue.userOverrides.get(item.id) || {};
-        ov.selected = checked;
-        state.outlookQueue.userOverrides.set(item.id, ov);
+        setQueueItemOverride(item.id, "selected", checked);
       }
       renderOutlookQueueSection();
-    });
-  }
-
-  if (queueBody) {
-    queueBody.addEventListener("change", (e) => {
-      const rowCb = e.target.closest(".outlook-row-check");
-      if (rowCb) {
-        const qid = rowCb.getAttribute("data-qid");
-        const item = state.outlookQueue.items.find((it) => it.id === qid);
-        if (!item) return;
-        item.selected = Boolean(rowCb.checked);
-        const ov = state.outlookQueue.userOverrides.get(qid) || {};
-        ov.selected = item.selected;
-        state.outlookQueue.userOverrides.set(qid, ov);
-        updateOutlookRowValidationUi(item, rowCb.closest("tr"));
-        updateOutlookQueueSummaryAndButtons();
-      }
-    });
-
-    queueBody.addEventListener("input", (e) => {
-      const inp = e.target.closest(".outlook-field-input");
-      if (!inp) return;
-      const qid = inp.getAttribute("data-qid");
-      const field = inp.getAttribute("data-field");
-      const item = state.outlookQueue.items.find((it) => it.id === qid);
-      if (!item || !field) return;
-
-      item[field] = inp.value;
-      const ov = state.outlookQueue.userOverrides.get(qid) || {};
-      ov[field] = inp.value;
-      state.outlookQueue.userOverrides.set(qid, ov);
-      updateOutlookRowValidationUi(item, inp.closest("tr"));
-      updateOutlookQueueSummaryAndButtons();
-    });
-
-    queueBody.addEventListener("click", (e) => {
-      const btn = e.target.closest(".open-outlook-preview-btn");
-      if (!btn) return;
-      openOutlookEmailPreviewModal(btn.getAttribute("data-qid"));
     });
   }
 
   if (saveDirBtn) saveDirBtn.addEventListener("click", saveOutlookQueueToOneDriveFolder);
   if (dlZipBtn) dlZipBtn.addEventListener("click", downloadOutlookQueueZip);
   if (emlBtn) emlBtn.addEventListener("click", exportOutlookEmlDraftsZip);
+}
+
+function wireOutlookTableDelegation() {
+  const queueBody = document.getElementById("outlookQueueTableBody");
+  if (!queueBody) return;
+
+  queueBody.addEventListener("change", (e) => {
+    const rowCb = e.target.closest(".outlook-row-check");
+    if (!rowCb) return;
+    const qid = rowCb.getAttribute("data-qid");
+    const item = state.outlookQueue.items.find((it) => it.id === qid);
+    if (!item) return;
+    item.selected = Boolean(rowCb.checked);
+    setQueueItemOverride(qid, "selected", item.selected);
+    updateOutlookRowValidationUi(item, rowCb.closest("tr"));
+    updateOutlookQueueSummaryAndButtons();
+  });
+
+  queueBody.addEventListener("input", (e) => {
+    const inp = e.target.closest(".outlook-field-input");
+    if (!inp) return;
+    const qid = inp.getAttribute("data-qid");
+    const field = inp.getAttribute("data-field");
+    const item = state.outlookQueue.items.find((it) => it.id === qid);
+    if (!item || !field) return;
+
+    item[field] = inp.value;
+    setQueueItemOverride(qid, field, inp.value);
+    updateOutlookRowValidationUi(item, inp.closest("tr"));
+    updateOutlookQueueSummaryAndButtons();
+  });
+
+  queueBody.addEventListener("click", (e) => {
+    const btn = e.target.closest(".open-outlook-preview-btn");
+    if (!btn) return;
+    openOutlookEmailPreviewModal(btn.getAttribute("data-qid"));
+  });
+}
+
+function wireOutlookPreviewModal() {
+  const modal = document.getElementById("emailPreviewModal");
+  const closeModalBtn = document.getElementById("closeEmailPreviewModalBtn");
 
   if (closeModalBtn) closeModalBtn.addEventListener("click", closeOutlookEmailPreviewModal);
   if (modal) {
@@ -986,6 +1012,11 @@ function wireOutlookQueueEvents() {
       closeOutlookEmailPreviewModal();
     }
   });
+}
 
+function wireOutlookQueueEvents() {
+  wireOutlookToolbarControls();
+  wireOutlookTableDelegation();
+  wireOutlookPreviewModal();
   renderOutlookQueueSection();
 }

@@ -70,7 +70,8 @@
             <h3>Merge Spreadsheet (<code>.xlsx</code>)</h3>
           </div>
           <p class="card-desc">Upload your KHC tracker workbook (uses the <code>Comms</code> tab automatically) or
-            <code>Comms Merge.xlsx</code> containing school names, contacts, URLs, incentives, and event dates.</p>
+            <code>Comms Merge.xlsx</code> containing school names, contacts, URLs, incentives, and event dates.
+          </p>
 
           <label class="drop-area" id="excelDropLabel">
             <input type="file" id="excelInput" accept=".xlsx,.xls" hidden />
@@ -229,7 +230,7 @@
           <div class="studio-select-group">
             <label for="previewSchoolSelect">School</label>
             <select id="previewSchoolSelect" class="studio-select" disabled>
-              <option value="">Upload Comms Merge.xlsx first...</option>
+              <option value="">Upload KHC tracker spreadsheet (.xlsx) first...</option>
             </select>
           </div>
 
@@ -267,7 +268,8 @@
 
         <!-- Empty State before Templates are loaded -->
         <div id="studioEmptyState" class="empty-state">
-          <p>Load your <strong>Word templates (<code>.docx</code>)</strong> and <strong>Comms Merge.xlsx</strong> above
+          <p>Load your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> and <strong>Word templates
+              (<code>.docx</code>)</strong> above
             to preview merged documents and edit fields in real time.</p>
         </div>
 
@@ -287,7 +289,8 @@
             </div>
 
             <div id="editorNoSchoolNotice" class="editor-notice hidden">
-              Previewing unmerged template. Load <code>Comms Merge.xlsx</code> to edit school fields live.
+              Previewing unmerged template. Load your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> to
+              edit school fields live.
             </div>
 
             <div id="editorFieldsContainer" class="editor-fields-scroll">
@@ -431,7 +434,8 @@
         </div>
 
         <div id="emptyPreviewState" class="empty-state">
-          <p>Upload <strong>Comms Merge.xlsx</strong> above to preview schools and event schedules.</p>
+          <p>Upload your <strong>KHC tracker spreadsheet (<code>.xlsx</code>)</strong> above to preview schools and
+            event schedules.</p>
         </div>
 
         <div id="schoolsTableWrap" class="table-wrap hidden">
@@ -636,8 +640,11 @@
   <script src="js/state.js"></script>
   <script src="js/default-manifest.js"></script>
   <script src="js/default-loader.js"></script>
+  <script src="js/tables-ui.js"></script>
   <script src="js/studio-ui.js"></script>
   <script src="js/outlook-queue.js"></script>
+  <script src="js/ingestion.js"></script>
+  <script src="js/batch-export.js"></script>
   <script src="js/app.js"></script>
 </body>
 

@@ -121,7 +121,7 @@ Every `{{Placeholder}}` in a Word template is matched dynamically and case-insen
 ## Project Structure
 
 - `index.html` — Single-page layout with upload dropzones, template group toggles, Live Preview Studio, Step 3 schools table, and Step 4B Outlook Queue / Preview Modal.
-- `js/` — Modular zero-build classic `<script>` pipeline loaded strictly one-way (`formatting.js` → `excel-parser.js` → `docx-merge.js` → `docx-to-email.js` → `pdf-export.js` → `state.js` → `studio-ui.js` → `outlook-queue.js` → `default-manifest.js` → `default-loader.js` → `app.js`).
+- `js/` — Modular zero-build classic `<script>` pipeline loaded strictly one-way (`formatting.js` → `dom-utils.js` → `excel-parser.js` → `docx-merge.js` → `docx-to-email.js` → `pdf-export.js` → `state.js` → `default-manifest.js` → `default-loader.js` → `tables-ui.js` → `studio-ui.js` → `outlook-queue.js` → `ingestion.js` → `batch-export.js` → `app.js`).
 - `js/default-bundle.js` & `scripts/build-defaults.js` — Offline `file://` base64 fallback bundle for `Updated Templates/`. Whenever you edit those default `.docx` template files on disk, run `node scripts/build-defaults.js` to refresh the offline bundle and manifest.
 - `docs/POWER_AUTOMATE_SETUP.md` — Step-by-step setup guide and Graph JSON schemas for Standard-license Power Automate flows + New Outlook Delay Send.
 - `styles.css` — Responsive UI styling, split-pane studio editor, Outlook queue table, and system font stack (zero external network requests).

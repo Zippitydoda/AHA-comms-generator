@@ -1,301 +1,19 @@
-/* KHC Communication Merge Studio — UI Rendering, Live Preview Studio & Inline Editor */
+/* KHC Communication Merge Studio — Live Preview Studio & Inline Field Editor */
 
-function formatChecklistShortLabel(fileName) {
-  return fileName
-    .replace(/^(\d+)\s+TEMPLATE\s*-\s*/i, "$1. ")
-    .replace(/^TEMPLATE\s*-\s*/i, "")
-    .replace(/^SCHOOL\s*-\s*/i, "");
-}
-
-function renderSingleTemplateGroupChecklist({
-  listEl,
-  badgeEl,
-  wrapEl,
-  expectedDefs,
-  category,
-}) {
-  const loadedInCat = Array.from(state.templates.values()).filter((t) => t.category === category);
-  const { slots, unmatchedLoaded } = matchTemplatesAgainstExpected(loadedInCat, expectedDefs);
-  const htmlItems = [];
-  let matchedCount = 0;
-
-  for (const { expected: exp, matched: found } of slots) {
-    if (found) matchedCount++;
-
-    const displaySource = found ? found.name : exp.name;
-    const shortLabel = formatChecklistShortLabel(displaySource);
-    const activePreview = found && state.preview.templateId === found.id;
-
-    htmlItems.push(`
-      <li class="template-item ${found ? "loaded clickable" : ""} ${activePreview ? "active-preview" : ""}"
-          ${found ? `data-template-id="${escapeHtml(found.id)}" role="button" tabindex="0"` : ""}
-          title="${escapeHtml(found ? `Click to preview ${found.name}` : exp.name)}">
-        <span class="check-dot">${found ? "✓" : "•"}</span>
-        <span class="t-name">${escapeHtml(shortLabel)}</span>
-      </li>
-    `);
-  }
-
-  // Additional templates within this same category
-  for (const extraInCat of unmatchedLoaded) {
-    const activePreview = state.preview.templateId === extraInCat.id;
-    htmlItems.push(`
-      <li class="template-item loaded extra clickable ${activePreview ? "active-preview" : ""}"
-          data-template-id="${escapeHtml(extraInCat.id)}"
-          role="button"
-          tabindex="0"
-          title="Click to preview ${escapeHtml(extraInCat.name)}">
-        <span class="check-dot">+</span>
-        <span class="t-name">${escapeHtml(formatChecklistShortLabel(extraInCat.name))}</span>
-      </li>
-    `);
-  }
-
-  listEl.innerHTML = htmlItems.join("");
-  badgeEl.textContent = `${matchedCount} / ${expectedDefs.length} ready`;
-  badgeEl.classList.toggle("all-ready", matchedCount === expectedDefs.length);
-  wrapEl.classList.toggle("group-disabled", !state.groupToggles[category]);
-}
-
-function renderTemplateChecklists() {
-  renderSingleTemplateGroupChecklist({
-    listEl: document.getElementById("templateChecklist"),
-    badgeEl: document.getElementById("templateCountBadge"),
-    wrapEl: document.getElementById("schoolTemplatesGroupWrap"),
-    expectedDefs: EXPECTED_SCHOOL_TEMPLATES,
-    category: "school",
-  });
-
-  renderSingleTemplateGroupChecklist({
-    listEl: document.getElementById("secretaryChecklist"),
-    badgeEl: document.getElementById("secretaryCountBadge"),
-    wrapEl: document.getElementById("secretaryTemplatesGroupWrap"),
-    expectedDefs: EXPECTED_SECRETARY_TEMPLATES,
-    category: "secretary",
-  });
-
-  // Extra custom templates
-  const extraWrap = document.getElementById("extraTemplatesGroupWrap");
-  const extraList = document.getElementById("extraChecklist");
-  const extraBadge = document.getElementById("extraCountBadge");
-  const extras = Array.from(state.templates.values()).filter((t) => t.category === "extra");
-
-  if (extras.length > 0) {
-    extraWrap.classList.remove("hidden");
-    extraWrap.classList.toggle("group-disabled", !state.groupToggles.extra);
-    extraBadge.textContent = `${extras.length} loaded`;
-    extraBadge.classList.add("all-ready");
-    extraList.innerHTML = extras
-      .map((item) => {
-        const activePreview = state.preview.templateId === item.id;
-        return `
-          <li class="template-item loaded extra clickable ${activePreview ? "active-preview" : ""}"
-              data-template-id="${escapeHtml(item.id)}"
-              role="button"
-              tabindex="0"
-              title="Click to preview ${escapeHtml(item.name)}">
-            <span class="check-dot">+</span>
-            <span class="t-name">${escapeHtml(item.name)}</span>
-          </li>
-        `;
-      })
-      .join("");
-  } else {
-    extraWrap.classList.add("hidden");
-    extraList.innerHTML = "";
-  }
-
-  document.getElementById("clearTemplatesBtn").classList.toggle("hidden", state.templates.size === 0);
-}
-
-function buildSchoolRowHtml(row, idx) {
-  const schoolName = cleanStr(row["School Name"]);
-  const volunteer = cleanStr(row["Volunteer Name"]);
-  const volunteerEmail = cleanStr(row["Volunteer Email"]);
-  const comms = cleanStr(row["Comms Name"]);
-  const commsEmail = cleanStr(row["Comms Email"]);
-  const bullets = formatIncentives(row["Incentives"]);
-  const bulletCount = bullets ? bullets.split("\n").length : 0;
-  const friendlyUrl = normalizeHttpUrl(row["Friendly URL"]);
-  const driveUrl = normalizeHttpUrl(row["Google Drive Folder Link"]);
-  const modCount = row._modifiedCols ? row._modifiedCols.size : 0;
-  const isPreviewing = state.preview.schoolIdx === idx;
-
-  return `
-    <tr data-school-row="${idx}" class="${isPreviewing ? "is-previewing-row" : ""}">
-      <td class="col-check">
-        <input type="checkbox" class="school-row-check" data-idx="${idx}" ${row._selected ? "checked" : ""} aria-label="Select ${escapeHtml(schoolName)}" />
-      </td>
-      <td>
-        <div class="school-title-wrap">
-          <span class="school-title">${escapeHtml(schoolName || "Unnamed School")}</span>
-          ${modCount > 0 ? `<span class="edited-row-pill" title="${modCount} inline override(s) applied">Edited (${modCount})</span>` : ""}
-        </div>
-      </td>
-      <td>
-        <div class="mini-meta">
-          <div><strong>Volunteer:</strong> ${escapeHtml(volunteer || "—")}${volunteerEmail ? ` <span class="contact-email">${escapeHtml(volunteerEmail)}</span>` : ""}</div>
-          <div><strong>Comms:</strong> ${escapeHtml(comms || "—")}${commsEmail ? ` <span class="contact-email">${escapeHtml(commsEmail)}</span>` : ""}</div>
-        </div>
-      </td>
-      <td>
-        <div class="date-grid">
-          <span>Email 1 / Staff:</span><span>${escapeHtml(formatDateText(row["Save the Date"]) || "—")}</span>
-          <span>Email 2 (Kickoff):</span><span>${escapeHtml(formatDateText(row["Kickoff Date"]) || "—")}</span>
-          <span>Email 3 (Mid):</span><span>${escapeHtml(formatDateText(row["Mid Event"]) || "—")}</span>
-          <span>Email 4 (Last):</span><span>${escapeHtml(formatDateText(row["Last Chance"]) || "—")}</span>
-        </div>
-      </td>
-      <td>
-        <div class="date-grid">
-          <span>Save Date:</span><span>${escapeHtml(formatDateText(row["Save the Date Teacher Date"]) || "—")}</span>
-          <span>Mid Event:</span><span>${escapeHtml(formatDateText(row["Mid Event Teacher Date"]) || "—")}</span>
-          <span>Last Chance:</span><span>${escapeHtml(formatDateText(row["Last Chance Teacher Date"]) || "—")}</span>
-        </div>
-      </td>
-      <td>
-        <span class="due-pill">${escapeHtml(formatDateText(row["Donations Due Date"]) || "—")}</span>
-      </td>
-      <td>
-        ${
-          bulletCount > 0
-            ? `<details class="incentive-details">
-                <summary>${bulletCount} bulleted line${bulletCount === 1 ? "" : "s"}</summary>
-                <div class="incentive-preview">${escapeHtml(bullets)}</div>
-              </details>`
-            : `<span class="mini-meta">No incentives</span>`
-        }
-        <div class="link-badges">
-          ${
-            friendlyUrl
-              ? `<a class="mini-tag" href="${escapeHtml(friendlyUrl)}" target="_blank" rel="noopener noreferrer">Friendly URL ↗</a>`
-              : `<span class="mini-tag missing">No URL</span>`
-          }
-          ${
-            driveUrl
-              ? `<a class="mini-tag" href="${escapeHtml(driveUrl)}" target="_blank" rel="noopener noreferrer">Drive Folder ↗</a>`
-              : `<span class="mini-tag missing">No Drive Link</span>`
-          }
-        </div>
-      </td>
-      <td>
-        <button type="button" class="btn btn-ghost btn-sm open-school-preview-btn" data-idx="${idx}">
-          Live Preview
-        </button>
-      </td>
-    </tr>
-  `;
-}
-
-function renderSchoolsTable() {
-  const emptyEl = document.getElementById("emptyPreviewState");
-  const wrapEl = document.getElementById("schoolsTableWrap");
-  const tbody = document.getElementById("schoolsTableBody");
-
-  if (state.schools.length === 0) {
-    emptyEl.classList.remove("hidden");
-    wrapEl.classList.add("hidden");
-    return;
-  }
-
-  emptyEl.classList.add("hidden");
-  wrapEl.classList.remove("hidden");
-  tbody.innerHTML = state.schools.map((row, idx) => buildSchoolRowHtml(row, idx)).join("");
-  syncSelectedSchoolsCount();
-}
-
-function refreshSingleSchoolTableRow(idx) {
-  const tr = document.querySelector(`#schoolsTableBody tr[data-school-row="${idx}"]`);
-  if (!tr || !state.schools[idx]) return;
-  const temp = document.createElement("tbody");
-  temp.innerHTML = buildSchoolRowHtml(state.schools[idx], idx).trim();
-  const nextTr = temp.firstElementChild;
-  if (nextTr) tr.replaceWith(nextTr);
-}
-
-function updatePreviewingRowHighlight() {
-  document.querySelectorAll("#schoolsTableBody tr[data-school-row]").forEach((tr) => {
-    const rIdx = Number(tr.getAttribute("data-school-row"));
-    tr.classList.toggle("is-previewing-row", rIdx === state.preview.schoolIdx);
-  });
-}
-
-function syncSelectedSchoolsCount() {
-  const selected = state.schools.filter((s) => s._selected).length;
-  document.getElementById("selectedSchoolsCount").textContent = String(selected);
-  const allCheck = document.getElementById("selectAllSchools");
-  allCheck.checked = state.schools.length > 0 && selected === state.schools.length;
-  allCheck.indeterminate = selected > 0 && selected < state.schools.length;
-  updateGenerateButtonState();
-}
-
-function updateGenerateButtonState() {
-  const selectedCount = state.schools.filter((s) => s._selected).length;
-  const enabledTemplatesCount = getOrderedTemplates({ includeDisabledGroups: false }).length;
-  const btn = document.getElementById("generateBtn");
-  const label = document.getElementById("generateBtnLabel");
-
-  btn.disabled = state.isGenerating || selectedCount === 0 || enabledTemplatesCount === 0;
-  if (selectedCount > 0 && enabledTemplatesCount > 0) {
-    const baseCount = selectedCount * enabledTemplatesCount;
-    if (state.outputFormat === "both") {
-      const totalFiles = baseCount * 2;
-      label.textContent = `Generate ${totalFiles} Files (.docx + .pdf)`;
-    } else if (state.outputFormat === "pdf") {
-      label.textContent = `Generate ${baseCount} PDF${baseCount === 1 ? "" : "s"} (.pdf)`;
-    } else {
-      label.textContent = `Generate ${baseCount} Document${baseCount === 1 ? "" : "s"} (.docx)`;
-    }
-  } else {
-    label.textContent = "Generate Documents";
-  }
-}
-
-// ---------------- Live Preview Studio & Inline Field Editor ----------------
-
-function clearGeneratedOutputs() {
-  state.generatedSchools = [];
-  state.allZipBlob = null;
-  const outputSec = document.getElementById("outputSection");
-  const folderBanner = document.getElementById("folderSaveBanner");
-  const outputList = document.getElementById("outputSchoolsList");
-  if (outputSec) outputSec.classList.add("hidden");
-  if (folderBanner) folderBanner.classList.add("hidden");
-  if (outputList) outputList.innerHTML = "";
-}
-
-function syncDefaultActionButtons() {
-  const manifest = getDefaultManifest();
-  const templatesBtn = document.getElementById("loadDefaultTemplatesBtn");
-
-  if (templatesBtn) {
-    const showTemplates =
-      Boolean(manifest) &&
-      (state.templates.size === 0 || state.defaults.templatesLoadedByUser) &&
-      !state.defaults.loadingTemplates;
-    templatesBtn.classList.toggle("hidden", !showTemplates);
-  }
-}
-
-function renderExcelLoadStatus(fileName, selectedSheetName, schoolCount, missingCols) {
-  document.getElementById("excelFileName").textContent = fileName;
-  document.getElementById("excelMeta").textContent =
-    `Sheet: "${selectedSheetName}" · ${schoolCount} school${schoolCount === 1 ? "" : "s"} found`;
-
-  const statusEl = document.getElementById("excelStatus");
-  statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-err");
-
-  if (schoolCount === 0) {
-    statusEl.classList.add("status-err");
-    statusEl.textContent = "No rows with a non-empty 'School Name' column were found.";
-  } else if (missingCols.length > 0) {
-    statusEl.classList.add("status-warn");
-    statusEl.textContent = `Loaded ${schoolCount} schools. Missing column(s): ${missingCols.join(", ")}`;
-  } else {
-    statusEl.classList.add("status-ok");
-    statusEl.textContent = `Loaded ${schoolCount} school${schoolCount === 1 ? "" : "s"} — all 14 core merge columns verified.`;
-  }
-}
+const STUDIO_HYPERLINK_PILL_SPECS = [
+  {
+    flagKey: "hasFriendlyUrlLink",
+    label: "Link: Friendly URL",
+    col: "Friendly URL",
+    placeholderUrl: HYPERLINK_PLACEHOLDER_TARGETS.friendlyUrl,
+  },
+  {
+    flagKey: "hasDriveFolderLink",
+    label: "Link: Drive Folder",
+    col: "Google Drive Folder Link",
+    placeholderUrl: HYPERLINK_PLACEHOLDER_TARGETS.driveLink,
+  },
+];
 
 function revokeActivePreviewBlobs() {
   for (const url of state.preview.activeBlobUrls) {
@@ -586,15 +304,12 @@ async function updateStudioMergeFieldsBar() {
       (tok) =>
         `<span class="merge-pill merge-pill-neutral"><code>${escapeHtml(tok)}</code></span>`
     );
-    if (hyperlinkFlags.hasFriendlyUrlLink) {
-      neutralPills.push(
-        `<span class="merge-pill merge-pill-neutral" title="Hyperlink placeholder: https://replace-me"><code>Link: Friendly URL</code></span>`
-      );
-    }
-    if (hyperlinkFlags.hasDriveFolderLink) {
-      neutralPills.push(
-        `<span class="merge-pill merge-pill-neutral" title="Hyperlink placeholder: https://replace-google-folder"><code>Link: Drive Folder</code></span>`
-      );
+    for (const spec of STUDIO_HYPERLINK_PILL_SPECS) {
+      if (hyperlinkFlags[spec.flagKey]) {
+        neutralPills.push(
+          `<span class="merge-pill merge-pill-neutral" title="Hyperlink placeholder: ${escapeHtml(spec.placeholderUrl)}"><code>${escapeHtml(spec.label)}</code></span>`
+        );
+      }
     }
     listEl.innerHTML = `${neutralPills.join("")}<span class="merge-bar-empty">Load Excel to match</span>`;
     renderExtraEditorFieldsForActiveTemplate({ matched: [], unmatched: [] });
@@ -620,20 +335,13 @@ async function updateStudioMergeFieldsBar() {
       `<span class="merge-pill merge-pill-unmatched" title="No matching Excel column found — left untouched in output">⚠ <code>${escapeHtml(u.token)}</code> (no Excel match)</span>`
     );
   }
-  if (hyperlinkFlags.hasFriendlyUrlLink) {
-    const hasFriendly = Boolean(row && normalizeHttpUrl(row["Friendly URL"]));
+  for (const spec of STUDIO_HYPERLINK_PILL_SPECS) {
+    if (!hyperlinkFlags[spec.flagKey]) continue;
+    const hasResolvedTarget = Boolean(row && normalizeHttpUrl(row[spec.col]));
     pills.push(
-      hasFriendly
-        ? `<span class="merge-pill merge-pill-matched" title="Hyperlink https://replace-me will point to Friendly URL">✓ <code>Link: Friendly URL</code></span>`
-        : `<span class="merge-pill merge-pill-unmatched" title="Friendly URL is blank for this school — https://replace-me left unchanged">⚠ <code>Link: Friendly URL</code> (blank)</span>`
-    );
-  }
-  if (hyperlinkFlags.hasDriveFolderLink) {
-    const hasDrive = Boolean(row && normalizeHttpUrl(row["Google Drive Folder Link"]));
-    pills.push(
-      hasDrive
-        ? `<span class="merge-pill merge-pill-matched" title="Hyperlink https://replace-google-folder will point to Google Drive Folder Link">✓ <code>Link: Drive Folder</code></span>`
-        : `<span class="merge-pill merge-pill-unmatched" title="Google Drive Folder Link is blank for this school — https://replace-google-folder left unchanged">⚠ <code>Link: Drive Folder</code> (blank)</span>`
+      hasResolvedTarget
+        ? `<span class="merge-pill merge-pill-matched" title="Hyperlink ${escapeHtml(spec.placeholderUrl)} will point to ${escapeHtml(spec.col)}">✓ <code>${escapeHtml(spec.label)}</code></span>`
+        : `<span class="merge-pill merge-pill-unmatched" title="${escapeHtml(spec.col)} is blank for this school — ${escapeHtml(spec.placeholderUrl)} left unchanged">⚠ <code>${escapeHtml(spec.label)}</code> (blank)</span>`
     );
   }
   listEl.innerHTML = pills.join("");
@@ -935,94 +643,4 @@ function openStudioForSchoolAndTemplate(schoolIdx, templateId = null) {
   }
   syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
   document.getElementById("liveStudioSection").scrollIntoView({ behavior: "smooth", block: "start" });
-}
-
-function renderFileGroupListHtml(filesWithIndices, sIdx) {
-  return `
-    <ul class="file-list">
-      ${filesWithIndices
-        .map(
-          ({ f, fIdx }) => `
-          <li class="file-row">
-            <div class="file-row-info">
-              <span class="ext-badge ext-${escapeHtml(f.ext || "docx")}">${escapeHtml((f.ext || "docx").toUpperCase())}</span>
-              <span class="file-row-name" title="${escapeHtml(f.relPath)}">${escapeHtml(f.name)}</span>
-            </div>
-            <div class="file-row-actions">
-              <button type="button" class="btn btn-ghost btn-sm preview-generated-docx" data-sidx="${sIdx}" data-fidx="${fIdx}">
-                Preview
-              </button>
-              <button type="button" class="btn btn-ghost btn-sm download-single-docx" data-sidx="${sIdx}" data-fidx="${fIdx}">
-                Download
-              </button>
-            </div>
-          </li>
-        `
-        )
-        .join("")}
-    </ul>
-  `;
-}
-
-function renderOutputSection() {
-  const summaryEl = document.getElementById("outputSummaryText");
-  const listEl = document.getElementById("outputSchoolsList");
-  const saveFolderBtn = document.getElementById("saveToFolderBtn");
-
-  const totalFiles = state.generatedSchools.reduce((sum, s) => sum + s.files.length, 0);
-  const docxCount = state.generatedSchools.reduce(
-    (sum, s) => sum + s.files.filter((f) => f.ext !== "pdf").length,
-    0
-  );
-  const pdfCount = totalFiles - docxCount;
-
-  const breakdownParts = [];
-  if (docxCount > 0) breakdownParts.push(`${docxCount} Word (.docx)`);
-  if (pdfCount > 0) breakdownParts.push(`${pdfCount} PDF (.pdf)`);
-
-  summaryEl.textContent = `Generated ${totalFiles} file${totalFiles === 1 ? "" : "s"} (${breakdownParts.join(" + ")}) organized into ${state.generatedSchools.length} school folder${state.generatedSchools.length === 1 ? "" : "s"}.`;
-
-  if (typeof window.showDirectoryPicker === "function") {
-    saveFolderBtn.classList.remove("hidden");
-  }
-
-  listEl.innerHTML = state.generatedSchools
-    .map((school, sIdx) => {
-      const indexedFiles = school.files.map((f, fIdx) => ({ f, fIdx }));
-      const rootFiles = indexedFiles.filter(({ f }) => !f.subfolder);
-      const secFiles = indexedFiles.filter(({ f }) => f.subfolder === "Secretary Emails");
-
-      return `
-        <div class="school-output-card">
-          <div class="school-output-header">
-            <div class="school-output-title">
-              <span class="folder-icon" aria-hidden="true">📁</span>
-              <span>${escapeHtml(school.folderName)}</span>
-              <span class="count-pill">${school.files.length} files</span>
-            </div>
-            <button type="button" class="btn btn-secondary btn-sm download-school-zip" data-sidx="${sIdx}">
-              Download School .zip
-            </button>
-          </div>
-
-          ${rootFiles.length > 0 ? renderFileGroupListHtml(rootFiles, sIdx) : ""}
-
-          ${
-            secFiles.length > 0
-              ? `
-              <div class="subfolder-output-block">
-                <div class="subfolder-output-header">
-                  <span class="folder-icon" aria-hidden="true">📂</span>
-                  <span>Secretary Emails/</span>
-                  <span class="count-pill">${secFiles.length} files</span>
-                </div>
-                ${renderFileGroupListHtml(secFiles, sIdx)}
-              </div>
-            `
-              : ""
-          }
-        </div>
-      `;
-    })
-    .join("");
 }
