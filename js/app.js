@@ -2,13 +2,18 @@
 
 // ---------------- File & Workbook Ingestion ----------------
 
-function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
+function parseExcelBuffer(
+  buffer,
+  fileName,
+  { syncStudio = true, isDefault = false } = {}
+) {
   const { selectedSheetName, orderedHeaders, detectedDateCols, normalizedRows } =
     parseExcelWorkbook(buffer);
 
   clearGeneratedOutputs();
   state.excelColumns = orderedHeaders;
   state.excelDateColumns = detectedDateCols;
+  state.defaults.excelIsDefault = isDefault;
   if (state.outlookQueue && state.outlookQueue.userOverrides) {
     state.outlookQueue.userOverrides.clear();
   }
@@ -39,8 +44,13 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
   state.schools = validSchools;
   state.preview.schoolIdx = 0;
 
-  renderExcelLoadStatus(fileName, selectedSheetName, validSchools.length, missingCols);
+  renderExcelLoadStatus(fileName, selectedSheetName, validSchools.length, missingCols, {
+    isDefault,
+  });
   renderSchoolsTable();
+  if (typeof syncDefaultActionButtons === "function") {
+    syncDefaultActionButtons();
+  }
   if (syncStudio) {
     syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
     updateGenerateButtonState();
@@ -123,10 +133,12 @@ async function ingestFilesList(fileEntries, forcedCategory = null) {
     }
 
     if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+      state.defaults.excelLoadedByUser = true;
       if (!excelCandidate || isPreferredExcelFilename(lower)) {
         excelCandidate = file;
       }
     } else if (lower.endsWith(".docx")) {
+      state.defaults.templatesLoadedByUser = true;
       const buf = await file.arrayBuffer();
       await validateAndRegisterTemplate(file.name, buf, path, forcedCategory);
       loadedDocxCount++;
@@ -134,17 +146,24 @@ async function ingestFilesList(fileEntries, forcedCategory = null) {
   }
 
   if (loadedDocxCount > 0) {
+    state.defaults.templatesLoadedByUser = true;
+    state.defaults.templatesAreDefault = false;
     clearUploadStatus("templateStatus");
   }
 
   let reloadedExcel = false;
   if (excelCandidate) {
+    state.defaults.excelLoadedByUser = true;
+    state.defaults.excelIsDefault = false;
     const buf = await excelCandidate.arrayBuffer();
-    parseExcelBuffer(buf, excelCandidate.name, { syncStudio: false });
+    parseExcelBuffer(buf, excelCandidate.name, { syncStudio: false, isDefault: false });
     reloadedExcel = true;
   }
 
   renderTemplateChecklists();
+  if (typeof syncDefaultActionButtons === "function") {
+    syncDefaultActionButtons();
+  }
   syncLiveStudioControls({ reloadEditor: reloadedExcel, triggerRender: true });
   updateGenerateButtonState();
   if (typeof rebuildOutlookQueue === "function") {
@@ -164,10 +183,12 @@ async function ingestZipArchive(zipFile, { syncStudio = true } = {}) {
     const lower = baseName.toLowerCase();
 
     if (lower.endsWith(".xlsx") || lower.endsWith(".xls")) {
+      state.defaults.excelLoadedByUser = true;
       if (!excelEntry || isPreferredExcelFilename(lower)) {
         excelEntry = { baseName, entry };
       }
     } else if (lower.endsWith(".docx")) {
+      state.defaults.templatesLoadedByUser = true;
       const buf = await entry.async("arraybuffer");
       await validateAndRegisterTemplate(baseName, buf, relPath, null);
       loadedDocxCount++;
@@ -175,18 +196,25 @@ async function ingestZipArchive(zipFile, { syncStudio = true } = {}) {
   }
 
   if (loadedDocxCount > 0) {
+    state.defaults.templatesLoadedByUser = true;
+    state.defaults.templatesAreDefault = false;
     clearUploadStatus("templateStatus");
   }
 
   let reloadedExcel = false;
   if (excelEntry) {
+    state.defaults.excelLoadedByUser = true;
+    state.defaults.excelIsDefault = false;
     const buf = await excelEntry.entry.async("arraybuffer");
-    parseExcelBuffer(buf, excelEntry.baseName, { syncStudio: false });
+    parseExcelBuffer(buf, excelEntry.baseName, { syncStudio: false, isDefault: false });
     reloadedExcel = true;
   }
 
   if (syncStudio) {
     renderTemplateChecklists();
+    if (typeof syncDefaultActionButtons === "function") {
+      syncDefaultActionButtons();
+    }
     syncLiveStudioControls({ reloadEditor: reloadedExcel, triggerRender: true });
     updateGenerateButtonState();
     if (typeof rebuildOutlookQueue === "function") {
@@ -546,15 +574,204 @@ function installRuntimeCsp() {
   ) {
     return;
   }
+  const protocol =
+    typeof window !== "undefined" && window.location ? window.location.protocol : "";
+  const isHttpOrigin = protocol === "http:" || protocol === "https:";
+  const connectSrc = isHttpOrigin ? "'self'" : "'none'";
+
   const csp = document.createElement("meta");
   csp.httpEquiv = "Content-Security-Policy";
   csp.content =
-    "default-src 'none'; script-src 'none'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: blob: data:; font-src 'self' file: blob: data:; connect-src 'none'; object-src 'none'; form-action 'none';";
+    `default-src 'none'; script-src 'none'; style-src 'self' file: 'unsafe-inline'; img-src 'self' file: blob: data:; font-src 'self' file: blob: data:; connect-src ${connectSrc}; object-src 'none'; form-action 'none';`;
   document.head.appendChild(csp);
 }
 
-function initApp() {
-  installRuntimeCsp();
+async function loadDefaultExcel({ force = false, syncStudio = true } = {}) {
+  const manifest = typeof getDefaultManifest === "function" ? getDefaultManifest() : null;
+  if (!manifest || !manifest.excel || typeof loadDefaultAssetBuffer !== "function") {
+    return false;
+  }
+  if (!force && state.defaults.excelLoadedByUser) {
+    return false;
+  }
+  if (force) {
+    state.defaults.excelLoadedByUser = false;
+  }
+
+  state.defaults.loadingExcel = true;
+  if (typeof syncDefaultActionButtons === "function") {
+    syncDefaultActionButtons();
+  }
+
+  const excelNameEl = document.getElementById("excelFileName");
+  const excelMetaEl = document.getElementById("excelMeta");
+  if (excelNameEl) excelNameEl.textContent = "Loading default spreadsheet...";
+  if (excelMetaEl) excelMetaEl.textContent = manifest.excel.name;
+
+  try {
+    const buf = await loadDefaultAssetBuffer(manifest.excel);
+    if (!force && state.defaults.excelLoadedByUser) {
+      return false;
+    }
+    parseExcelBuffer(buf, manifest.excel.name, { syncStudio, isDefault: true });
+    return true;
+  } catch (err) {
+    if (!state.defaults.excelLoadedByUser && state.schools.length === 0) {
+      if (excelNameEl) excelNameEl.textContent = "Click to choose or drag .xlsx file";
+      if (excelMetaEl) excelMetaEl.textContent = "Supports .xlsx workbooks";
+    }
+    throw err;
+  } finally {
+    state.defaults.loadingExcel = false;
+    if (typeof syncDefaultActionButtons === "function") {
+      syncDefaultActionButtons();
+    }
+  }
+}
+
+async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
+  const manifest = typeof getDefaultManifest === "function" ? getDefaultManifest() : null;
+  if (
+    !manifest ||
+    !Array.isArray(manifest.templates) ||
+    manifest.templates.length === 0 ||
+    typeof loadDefaultAssetBuffer !== "function"
+  ) {
+    return false;
+  }
+  if (!force && state.defaults.templatesLoadedByUser) {
+    return false;
+  }
+  if (force) {
+    state.defaults.templatesLoadedByUser = false;
+    state.templates.clear();
+    state.preview.templateId = "";
+    state.preview.lastRenderedTemplateId = "";
+    clearGeneratedOutputs();
+    renderTemplateChecklists();
+  }
+
+  state.defaults.loadingTemplates = true;
+  if (typeof syncDefaultActionButtons === "function") {
+    syncDefaultActionButtons();
+  }
+
+  const total = manifest.templates.length;
+  let fetchedCount = 0;
+  showUploadInfo(`Loading default templates (0 / ${total})...`, "templateStatus");
+
+  try {
+    const loadedAssets = [];
+    const batchSize = typeof isFileProtocol === "function" && isFileProtocol() ? 1 : 4;
+
+    for (let i = 0; i < manifest.templates.length; i += batchSize) {
+      if (!force && state.defaults.templatesLoadedByUser) {
+        return false;
+      }
+      const slice = manifest.templates.slice(i, i + batchSize);
+      const buffers = await Promise.all(
+        slice.map(async (item) => {
+          const buf = await loadDefaultAssetBuffer(item);
+          fetchedCount++;
+          if (force || !state.defaults.templatesLoadedByUser) {
+            showUploadInfo(
+              `Loading default templates (${fetchedCount} / ${total})...`,
+              "templateStatus"
+            );
+          }
+          return { item, buf };
+        })
+      );
+      loadedAssets.push(...buffers);
+    }
+
+    if (!force && state.defaults.templatesLoadedByUser) {
+      return false;
+    }
+
+    for (const { item, buf } of loadedAssets) {
+      if (!force && state.defaults.templatesLoadedByUser) {
+        return false;
+      }
+      await validateAndRegisterTemplate(item.name, buf, item.path, item.category);
+    }
+
+    state.defaults.templatesAreDefault = true;
+    clearUploadStatus("templateStatus");
+
+    if (syncStudio) {
+      renderTemplateChecklists();
+      syncLiveStudioControls({ reloadEditor: false, triggerRender: true });
+      updateGenerateButtonState();
+      if (typeof rebuildOutlookQueue === "function") {
+        rebuildOutlookQueue();
+      }
+    }
+    return true;
+  } catch (err) {
+    if (!state.defaults.templatesLoadedByUser && state.templates.size === 0) {
+      clearUploadStatus("templateStatus");
+    }
+    throw err;
+  } finally {
+    state.defaults.loadingTemplates = false;
+    if (typeof syncDefaultActionButtons === "function") {
+      syncDefaultActionButtons();
+    }
+  }
+}
+
+async function loadDefaultUploads() {
+  let loadedExcel = false;
+  let loadedTemplates = false;
+
+  try {
+    loadedExcel = await loadDefaultExcel({ force: false, syncStudio: false });
+  } catch (err) {
+    console.warn("Default Excel auto-load skipped:", err);
+    if (!state.defaults.excelLoadedByUser && state.schools.length === 0) {
+      showUploadInfo(
+        `Default spreadsheet not auto-loaded (${err.message || err}). Upload an .xlsx file above.`,
+        "excelStatus"
+      );
+    }
+  }
+
+  try {
+    loadedTemplates = await loadDefaultTemplates({ force: false, syncStudio: false });
+  } catch (err) {
+    console.warn("Default templates auto-load skipped:", err);
+    if (!state.defaults.templatesLoadedByUser && state.templates.size === 0) {
+      showUploadInfo(
+        `Default templates not auto-loaded (${err.message || err}). Upload .docx files above.`,
+        "templateStatus"
+      );
+    }
+  }
+
+  if (loadedExcel || loadedTemplates) {
+    renderTemplateChecklists();
+    syncLiveStudioControls({ reloadEditor: loadedExcel, triggerRender: true });
+    updateGenerateButtonState();
+    if (typeof rebuildOutlookQueue === "function") {
+      rebuildOutlookQueue();
+    }
+  }
+
+  if (typeof syncDefaultActionButtons === "function") {
+    syncDefaultActionButtons();
+  }
+}
+
+async function initApp() {
+  try {
+    if (typeof ensureFileProtocolDefaultBundle === "function") {
+      await ensureFileProtocolDefaultBundle();
+    }
+  } finally {
+    installRuntimeCsp();
+  }
+
   if (
     typeof window.XLSX === "undefined" ||
     typeof window.JSZip === "undefined" ||
@@ -569,6 +786,9 @@ function initApp() {
   }
 
   renderTemplateChecklists();
+  if (typeof syncDefaultActionButtons === "function") {
+    syncDefaultActionButtons();
+  }
 
   // Quick Load, Excel, and Template file/folder inputs
   wireFileInput("projectFolderInput", "load project folder", (files) =>
@@ -580,26 +800,61 @@ function initApp() {
   });
   wireFileInput("excelInput", "read Excel file", async (files) => {
     const f = files && files[0];
-    if (f) parseExcelBuffer(await f.arrayBuffer(), f.name);
+    if (f) {
+      state.defaults.excelLoadedByUser = true;
+      state.defaults.excelIsDefault = false;
+      parseExcelBuffer(await f.arrayBuffer(), f.name, { isDefault: false });
+    }
   });
   wireFileInput(
     "templatesInput",
     "load Word templates",
-    (files) => ingestFilesList(mapFileListEntries(files, false), null),
+    (files) => {
+      if (files && files.length > 0) state.defaults.templatesLoadedByUser = true;
+      return ingestFilesList(mapFileListEntries(files, false), null);
+    },
     "templateStatus"
   );
   wireFileInput(
     "templatesFolderInput",
     "load Templates folder",
-    (files) => ingestFilesList(mapFileListEntries(files, true), "school"),
+    (files) => {
+      if (files && files.length > 0) state.defaults.templatesLoadedByUser = true;
+      return ingestFilesList(mapFileListEntries(files, true), "school");
+    },
     "templateStatus"
   );
   wireFileInput(
     "secretaryFolderInput",
     "load Secretary folder",
-    (files) => ingestFilesList(mapFileListEntries(files, true), "secretary"),
+    (files) => {
+      if (files && files.length > 0) state.defaults.templatesLoadedByUser = true;
+      return ingestFilesList(mapFileListEntries(files, true), "secretary");
+    },
     "templateStatus"
   );
+
+  const loadDefaultExcelBtn = document.getElementById("loadDefaultExcelBtn");
+  if (loadDefaultExcelBtn) {
+    loadDefaultExcelBtn.addEventListener("click", async () => {
+      try {
+        await loadDefaultExcel({ force: true, syncStudio: true });
+      } catch (err) {
+        showUploadError(`Could not load default spreadsheet: ${err.message || err}`, "excelStatus");
+      }
+    });
+  }
+
+  const loadDefaultTemplatesBtn = document.getElementById("loadDefaultTemplatesBtn");
+  if (loadDefaultTemplatesBtn) {
+    loadDefaultTemplatesBtn.addEventListener("click", async () => {
+      try {
+        await loadDefaultTemplates({ force: true, syncStudio: true });
+      } catch (err) {
+        showUploadError(`Could not load default templates: ${err.message || err}`, "templateStatus");
+      }
+    });
+  }
 
   // Template Group Checkboxes
   const groupCheckboxBindings = [
@@ -636,6 +891,8 @@ function initApp() {
     state.templates.clear();
     state.preview.templateId = "";
     state.preview.lastRenderedTemplateId = "";
+    state.defaults.templatesLoadedByUser = true;
+    state.defaults.templatesAreDefault = false;
     clearGeneratedOutputs();
     clearUploadStatus("templateStatus");
     revokeActivePreviewBlobs();
@@ -644,6 +901,9 @@ function initApp() {
     if (styleEl) styleEl.replaceChildren();
     if (fontStyleEl) fontStyleEl.replaceChildren();
     renderTemplateChecklists();
+    if (typeof syncDefaultActionButtons === "function") {
+      syncDefaultActionButtons();
+    }
     syncLiveStudioControls({ reloadEditor: false, triggerRender: false });
     updateGenerateButtonState();
     if (typeof rebuildOutlookQueue === "function") {
@@ -661,6 +921,7 @@ function initApp() {
         showUploadError("Please drop an Excel (.xlsx or .xls) file here.", "excelStatus");
         return;
       }
+      state.defaults.excelLoadedByUser = true;
       await ingestFilesList(excelEntries);
     },
     "excelStatus"
@@ -673,6 +934,7 @@ function initApp() {
         showUploadError("Please drop Word (.docx) templates or a .zip here.", "templateStatus");
         return;
       }
+      state.defaults.templatesLoadedByUser = true;
       await ingestFilesList(tmplEntries);
     },
     "templateStatus"
@@ -846,6 +1108,9 @@ function initApp() {
   if (typeof wireOutlookQueueEvents === "function") {
     wireOutlookQueueEvents();
   }
+
+  // Non-blocking auto-load of default Excel & Updated Templates
+  loadDefaultUploads();
 }
 
 document.addEventListener("DOMContentLoaded", initApp);

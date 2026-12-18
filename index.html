@@ -59,10 +59,13 @@
         <!-- Excel Upload Card -->
         <div class="card upload-card" id="excelDropzone">
           <div class="card-header">
-            <span class="step-badge">Step 1</span>
-            <h3>Merge Spreadsheet (<code>.xlsx</code>)</h3>
+            <div class="card-header-left">
+              <span class="step-badge">Step 1</span>
+              <h3>Merge Spreadsheet (<code>.xlsx</code>)</h3>
+            </div>
+            <button type="button" id="loadDefaultExcelBtn" class="link-btn hidden" title="Load default FY27 School Task Tracker spreadsheet">Use Default</button>
           </div>
-          <p class="card-desc">Upload your KHC tracker workbook (uses the <code>Comms</code> tab automatically) or <code>Comms Merge.xlsx</code> containing school names, contacts, URLs, incentives, and event dates.</p>
+          <p class="card-desc">Defaults to <code>FY27 School Task Tracker - Amanda.xlsx</code> (reads the <code>Comms</code> tab automatically). Drop or choose any <code>.xlsx</code> workbook anytime to replace it.</p>
 
           <label class="drop-area" id="excelDropLabel">
             <input type="file" id="excelInput" accept=".xlsx,.xls" hidden />
@@ -90,9 +93,12 @@
               <span class="step-badge">Step 2</span>
               <h3>Word Templates (<code>.docx</code>)</h3>
             </div>
-            <button type="button" id="clearTemplatesBtn" class="link-btn hidden">Clear All</button>
+            <div class="card-header-actions">
+              <button type="button" id="loadDefaultTemplatesBtn" class="link-btn hidden" title="Load default Updated Templates (6 School + 9 Secretary)">Load Defaults</button>
+              <button type="button" id="clearTemplatesBtn" class="link-btn hidden">Clear All</button>
+            </div>
           </div>
-          <p class="card-desc">Load the 6 <code>Templates/</code> package files and/or the 9 <code>Secretary Emails/</code> templates, then toggle which groups to generate.</p>
+          <p class="card-desc">Defaults to <code>Updated Templates/</code> (6 School Package + 9 Secretary Email templates). Drop or select files anytime to replace or toggle templates.</p>
 
           <div class="template-pickers">
             <label class="drop-area compact">
@@ -595,6 +601,8 @@
   <script src="js/state.js"></script>
   <script src="js/studio-ui.js"></script>
   <script src="js/outlook-queue.js"></script>
+  <script src="js/default-manifest.js"></script>
+  <script src="js/default-loader.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

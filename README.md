@@ -44,8 +44,9 @@ No build step, local server, or installation is required:
 
 ## Usage Workflow
 
-1. **Load Inputs (Quick Load or Steps 1 & 2):**
-   - Drop your `KHC Communication - Templates` folder or `.zip` onto the **Quick Load** banner, **or** upload `Comms Merge.xlsx` in **Step 1** and select template folders/files in **Step 2**.
+1. **Pre-Loaded Defaults (or Upload Custom Files in Quick Load / Steps 1 & 2):**
+   - On startup, the app automatically loads **`FY27 School Task Tracker - Amanda.xlsx`** in **Step 1** and all **15 `Updated Templates/`** (`6` School Package + `9` Secretary Emails) in **Step 2** — fetching the live files over `http(s)://` or reading the offline fallback bundle (`js/default-bundle.js`) when opened directly via `file://`.
+   - To use different files, drop your own `.xlsx` / `.docx` / `.zip` onto the **Quick Load** banner or **Steps 1 & 2** anytime (and click **Use Default** / **Load Defaults** to revert back to the built-in defaults).
    - Toggle **School Package Templates** and/or **Secretary Emails** checkboxes depending on which groups you want to generate.
 2. **Review Schools & Customize Live (Step 3 & Live Preview Studio):**
    - Click any loaded template chip in Step 2 or **Live Preview** on any school row in Step 3 to open that school + template in the **Real-Time Document Preview & Inline Editor**.
@@ -119,22 +120,23 @@ Every `{{Placeholder}}` in a Word template is matched dynamically and case-insen
 
 ## Project Structure
 
-- `index.html` — Single-page layout with upload dropzones, template group toggles, schools table, Live Preview Studio, and Step 4B Outlook Queue / Preview Modal.
-- `js/` — Modular zero-build classic `<script>` pipeline loaded strictly one-way (`formatting.js` → `excel-parser.js` → `docx-merge.js` → `docx-to-email.js` → `pdf-export.js` → `state.js` → `studio-ui.js` → `outlook-queue.js` → `app.js`).
+- `index.html` — Single-page layout with upload dropzones, template group toggles, Live Preview Studio, Step 3 schools table, and Step 4B Outlook Queue / Preview Modal.
+- `js/` — Modular zero-build classic `<script>` pipeline loaded strictly one-way (`formatting.js` → `excel-parser.js` → `docx-merge.js` → `docx-to-email.js` → `pdf-export.js` → `state.js` → `studio-ui.js` → `outlook-queue.js` → `default-manifest.js` → `default-loader.js` → `app.js`).
+- `js/default-bundle.js` & `scripts/build-defaults.js` — Offline `file://` base64 fallback bundle for `FY27 School Task Tracker - Amanda.xlsx` and `Updated Templates/`. Whenever you edit those default files on disk, run `node scripts/build-defaults.js` to refresh the offline bundle and manifest.
 - `docs/POWER_AUTOMATE_SETUP.md` — Step-by-step setup guide and Graph JSON schemas for Standard-license Power Automate flows + New Outlook Delay Send.
 - `styles.css` — Responsive UI styling, split-pane studio editor, Outlook queue table, and system font stack (zero external network requests).
 - `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5), `jszip.min.js` (v3.10.1), `docx-preview.min.js` (v0.3.3), `html2canvas.min.js` (v1.4.1), and `jspdf.umd.min.js` (v2.5.2) for full offline execution.
-- `tests/` — Automated zero-dependency Node test suites (`template-to-output.test.js` and `outlook-email.test.js`).
+- `tests/` — Automated zero-dependency Node test suites (`template-to-output.test.js`, `outlook-email.test.js`, and `default-uploads.test.js`).
 - `LICENSE` — Apache License 2.0.
 
 ---
 
 ## Running Tests
 
-To run the automated Template-to-Output comparison suite (requires Node.js 18+; no `npm install` needed):
+To run all automated test suites (requires Node.js 18+; no `npm install` needed):
 
 ```powershell
-node --test tests/template-to-output.test.js
+node --test tests/template-to-output.test.js tests/outlook-email.test.js tests/default-uploads.test.js
 ```
 
 The test suite validates `KHC Communication - Templates/` end-to-end:

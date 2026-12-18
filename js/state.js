@@ -181,6 +181,14 @@ const state = {
     isBuilding: false,
     previewItemId: "",
   },
+  defaults: {
+    excelLoadedByUser: false,
+    templatesLoadedByUser: false,
+    excelIsDefault: false,
+    templatesAreDefault: false,
+    loadingExcel: false,
+    loadingTemplates: false,
+  },
 };
 
 function findExpectedDef(list, fileName) {

@@ -267,8 +267,16 @@ function clearGeneratedOutputs() {
 function showUploadError(message, targetId = "excelStatus") {
   const statusEl = document.getElementById(targetId);
   if (!statusEl) return;
-  statusEl.classList.remove("hidden", "status-ok", "status-warn");
+  statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-info");
   statusEl.classList.add("status-err");
+  statusEl.textContent = message;
+}
+
+function showUploadInfo(message, targetId = "excelStatus") {
+  const statusEl = document.getElementById(targetId);
+  if (!statusEl) return;
+  statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-err");
+  statusEl.classList.add("status-info");
   statusEl.textContent = message;
 }
 
@@ -276,14 +284,43 @@ function clearUploadStatus(targetId) {
   const statusEl = document.getElementById(targetId);
   if (!statusEl) return;
   statusEl.classList.add("hidden");
-  statusEl.classList.remove("status-ok", "status-warn", "status-err");
+  statusEl.classList.remove("status-ok", "status-warn", "status-err", "status-info");
   statusEl.textContent = "";
 }
 
-function renderExcelLoadStatus(fileName, selectedSheetName, schoolCount, missingCols) {
+function syncDefaultActionButtons() {
+  const manifest = typeof getDefaultManifest === "function" ? getDefaultManifest() : null;
+  const excelBtn = document.getElementById("loadDefaultExcelBtn");
+  const templatesBtn = document.getElementById("loadDefaultTemplatesBtn");
+
+  if (excelBtn) {
+    const showExcel =
+      Boolean(manifest) &&
+      (state.schools.length === 0 || state.defaults.excelLoadedByUser) &&
+      !state.defaults.loadingExcel;
+    excelBtn.classList.toggle("hidden", !showExcel);
+  }
+
+  if (templatesBtn) {
+    const showTemplates =
+      Boolean(manifest) &&
+      (state.templates.size === 0 || state.defaults.templatesLoadedByUser) &&
+      !state.defaults.loadingTemplates;
+    templatesBtn.classList.toggle("hidden", !showTemplates);
+  }
+}
+
+function renderExcelLoadStatus(
+  fileName,
+  selectedSheetName,
+  schoolCount,
+  missingCols,
+  { isDefault = false } = {}
+) {
   document.getElementById("excelFileName").textContent = fileName;
+  const prefix = isDefault ? "Default · " : "";
   document.getElementById("excelMeta").textContent =
-    `Sheet: "${selectedSheetName}" · ${schoolCount} school${schoolCount === 1 ? "" : "s"} found`;
+    `${prefix}Sheet: "${selectedSheetName}" · ${schoolCount} school${schoolCount === 1 ? "" : "s"} found`;
 
   const statusEl = document.getElementById("excelStatus");
   statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-err");

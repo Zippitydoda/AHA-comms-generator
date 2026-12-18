@@ -223,6 +223,12 @@ code {
   gap: 0.6rem;
 }
 
+.card-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .card-header h3 {
   margin: 0;
   font-size: 1.08rem;
@@ -510,6 +516,12 @@ code {
   background: var(--err-bg);
   border: 1px solid var(--err-border);
   color: var(--err);
+}
+
+.status-info {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
 }
 
 /* Buttons */
