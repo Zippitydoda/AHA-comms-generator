@@ -3,7 +3,6 @@
  * Build Default Manifest & Offline Fallback Bundle
  *
  * Scans:
- *   - KHC Communication - Templates/FY27 School Task Tracker - Amanda.xlsx
  *   - KHC Communication - Templates/Updated Templates/Templates/ (*.docx -> school)
  *   - KHC Communication - Templates/Updated Templates/Secretary Emails/ (*.docx -> secretary)
  *
@@ -21,7 +20,6 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const ROOT_DIR = path.resolve(__dirname, "..");
-const DEFAULT_EXCEL_REL = "KHC Communication - Templates/FY27 School Task Tracker - Amanda.xlsx";
 const TEMPLATE_GROUPS = [
   {
     relDir: "KHC Communication - Templates/Updated Templates/Templates",
@@ -62,25 +60,15 @@ function collectDocxEntries(relDir, category) {
 }
 
 function buildDefaults() {
-  const excelAbs = path.join(ROOT_DIR, ...DEFAULT_EXCEL_REL.split("/"));
-  if (!fs.existsSync(excelAbs) || !fs.statSync(excelAbs).isFile()) {
-    throw new Error(`Missing default Excel spreadsheet: ${excelAbs}`);
-  }
-
   const templateEntries = [];
   for (const group of TEMPLATE_GROUPS) {
     templateEntries.push(...collectDocxEntries(group.relDir, group.category));
   }
 
   const generatedAt = new Date().toISOString();
-  const excelName = path.basename(DEFAULT_EXCEL_REL);
 
   const manifest = {
     generatedAt,
-    excel: {
-      name: excelName,
-      path: DEFAULT_EXCEL_REL,
-    },
     templates: templateEntries.map(({ name, relPath, category }) => ({
       name,
       path: relPath,
@@ -90,11 +78,6 @@ function buildDefaults() {
 
   const bundle = {
     generatedAt,
-    excel: {
-      name: excelName,
-      path: DEFAULT_EXCEL_REL,
-      base64: fs.readFileSync(excelAbs).toString("base64"),
-    },
     templates: templateEntries.map(({ name, relPath, absPath, category }) => ({
       name,
       path: relPath,
@@ -117,7 +100,7 @@ function buildDefaults() {
   const manifestKB = (Buffer.byteLength(manifestJs, "utf8") / 1024).toFixed(1);
   const bundleMB = (Buffer.byteLength(bundleJs, "utf8") / (1024 * 1024)).toFixed(2);
   console.log(
-    `Built defaults: 1 Excel (${excelName}) + ${templateEntries.length} templates -> ` +
+    `Built defaults: ${templateEntries.length} templates -> ` +
       `js/default-manifest.js (${manifestKB} KB), js/default-bundle.js (${bundleMB} MB)`
   );
 }

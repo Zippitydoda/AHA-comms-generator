@@ -290,16 +290,7 @@ function clearUploadStatus(targetId) {
 
 function syncDefaultActionButtons() {
   const manifest = typeof getDefaultManifest === "function" ? getDefaultManifest() : null;
-  const excelBtn = document.getElementById("loadDefaultExcelBtn");
   const templatesBtn = document.getElementById("loadDefaultTemplatesBtn");
-
-  if (excelBtn) {
-    const showExcel =
-      Boolean(manifest) &&
-      (state.schools.length === 0 || state.defaults.excelLoadedByUser) &&
-      !state.defaults.loadingExcel;
-    excelBtn.classList.toggle("hidden", !showExcel);
-  }
 
   if (templatesBtn) {
     const showTemplates =
@@ -310,17 +301,10 @@ function syncDefaultActionButtons() {
   }
 }
 
-function renderExcelLoadStatus(
-  fileName,
-  selectedSheetName,
-  schoolCount,
-  missingCols,
-  { isDefault = false } = {}
-) {
+function renderExcelLoadStatus(fileName, selectedSheetName, schoolCount, missingCols) {
   document.getElementById("excelFileName").textContent = fileName;
-  const prefix = isDefault ? "Default · " : "";
   document.getElementById("excelMeta").textContent =
-    `${prefix}Sheet: "${selectedSheetName}" · ${schoolCount} school${schoolCount === 1 ? "" : "s"} found`;
+    `Sheet: "${selectedSheetName}" · ${schoolCount} school${schoolCount === 1 ? "" : "s"} found`;
 
   const statusEl = document.getElementById("excelStatus");
   statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-err");

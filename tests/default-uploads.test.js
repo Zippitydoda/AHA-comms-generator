@@ -1,5 +1,5 @@
 /**
- * Default Spreadsheet & Updated Templates Auto-Load Test Suite
+ * Default Updated Templates Auto-Load Test Suite
  *
  * Run with:
  *   node --test tests/default-uploads.test.js
@@ -164,7 +164,7 @@ function sha256(buf) {
   return crypto.createHash("sha256").update(buf).digest("hex");
 }
 
-test("1. Generated default-manifest.js and default-bundle.js match disk files with SHA-256 parity", () => {
+test("1. Generated default-manifest.js and default-bundle.js contain only Updated Templates with SHA-256 parity", () => {
   const { windowObj, app } = loadAppWithDefaults({ protocol: "file:", loadBundle: true });
 
   const manifest = windowObj.KHC_DEFAULT_MANIFEST;
@@ -172,27 +172,14 @@ test("1. Generated default-manifest.js and default-bundle.js match disk files wi
 
   assert.ok(manifest, "KHC_DEFAULT_MANIFEST must exist");
   assert.ok(bundle, "KHC_DEFAULT_BUNDLE must exist");
-  assert.equal(manifest.excel.name, "FY27 School Task Tracker - Amanda.xlsx");
-  assert.equal(
-    manifest.excel.path,
-    "KHC Communication - Templates/FY27 School Task Tracker - Amanda.xlsx"
-  );
+  assert.equal(manifest.excel, undefined, "Manifest must not include a default Excel file");
+  assert.equal(bundle.excel, undefined, "Bundle must not include a default Excel file");
   assert.equal(manifest.templates.length, 15, "Expected 6 School + 9 Secretary templates");
 
   const schoolCount = manifest.templates.filter((t) => t.category === "school").length;
   const secCount = manifest.templates.filter((t) => t.category === "secretary").length;
   assert.equal(schoolCount, 6);
   assert.equal(secCount, 9);
-
-  // Verify Excel SHA-256 parity
-  const diskExcelAbs = path.join(ROOT_DIR, ...manifest.excel.path.split("/"));
-  const diskExcelBytes = fs.readFileSync(diskExcelAbs);
-  const decodedExcelBuf = app.base64ToArrayBuffer(bundle.excel.base64);
-  assert.equal(
-    sha256(Buffer.from(decodedExcelBuf)),
-    sha256(diskExcelBytes),
-    "Bundle Excel SHA-256 mismatch"
-  );
 
   // Verify every template SHA-256 parity
   assert.equal(bundle.templates.length, manifest.templates.length);
@@ -223,7 +210,7 @@ test("2. encodeRelativeAssetPath, base64ToArrayBuffer, and HTTP/file loadDefault
     "KHC%20Communication%20-%20Templates/Updated%20Templates/Templates/SCHOOL%20-%20Email%201%20-%20Mth00.docx"
   );
 
-  // Test HTTP fetch path
+  // Test HTTP fetch path against a default template descriptor
   const fetchedUrls = [];
   const sampleBytes = Uint8Array.from([1, 2, 3, 4, 5]);
   const httpCtx = loadAppWithDefaults({
@@ -238,14 +225,10 @@ test("2. encodeRelativeAssetPath, base64ToArrayBuffer, and HTTP/file loadDefault
       };
     },
   });
-  const httpBuf = await httpCtx.app.loadDefaultAssetBuffer(
-    httpCtx.windowObj.KHC_DEFAULT_MANIFEST.excel
-  );
+  const firstTemplate = httpCtx.windowObj.KHC_DEFAULT_MANIFEST.templates[0];
+  const httpBuf = await httpCtx.app.loadDefaultAssetBuffer(firstTemplate);
   assert.equal(fetchedUrls.length, 1);
-  assert.equal(
-    fetchedUrls[0],
-    "KHC%20Communication%20-%20Templates/FY27%20School%20Task%20Tracker%20-%20Amanda.xlsx"
-  );
+  assert.equal(fetchedUrls[0], httpCtx.app.encodeRelativeAssetPath(firstTemplate.path));
   assert.deepEqual(Array.from(new Uint8Array(httpBuf)), [1, 2, 3, 4, 5]);
 
   // Test file:// missing bundle error
@@ -253,20 +236,19 @@ test("2. encodeRelativeAssetPath, base64ToArrayBuffer, and HTTP/file loadDefault
   await assert.rejects(
     () =>
       missingBundleCtx.app.loadDefaultAssetBuffer(
-        missingBundleCtx.windowObj.KHC_DEFAULT_MANIFEST.excel
+        missingBundleCtx.windowObj.KHC_DEFAULT_MANIFEST.templates[0]
       ),
     /Offline default bundle not found/i
   );
 });
 
-test("3. End-to-end default Excel parsing and all 15 Updated Templates validation via file:// bundle", async () => {
+test("3. loadDefaultUploads loads all 15 Updated Templates and leaves Step 1 schools empty", async () => {
   const { app } = loadAppWithDefaults({ protocol: "file:", loadBundle: true });
 
   await app.loadDefaultUploads();
 
-  assert.equal(app.state.defaults.excelIsDefault, true);
+  assert.equal(app.state.schools.length, 0, "Step 1 spreadsheet must stay empty by default");
   assert.equal(app.state.defaults.templatesAreDefault, true);
-  assert.ok(app.state.schools.length > 0, "Expected parsed schools from default tracker");
   assert.equal(app.state.templates.size, 15, "Expected all 15 default templates registered");
 
   const loaded = Array.from(app.state.templates.values());
@@ -300,12 +282,8 @@ test("4. installRuntimeCsp sets connect-src 'self' on HTTP(S) and 'none' on file
   assert.match(fileCsp.content, /connect-src 'none'/);
 });
 
-test("5. User-override guard prevents non-forced defaults from overwriting uploaded data", async () => {
+test("5. User-override guard prevents non-forced defaults from overwriting uploaded templates", async () => {
   const { app } = loadAppWithDefaults({ protocol: "file:", loadBundle: true });
-
-  const customRow = { "School Name": "Custom Uploaded Elementary", _selected: true };
-  app.state.schools = [customRow];
-  app.state.defaults.excelLoadedByUser = true;
 
   app.state.templates.set("custom::MyTemplate.docx", {
     id: "custom::MyTemplate.docx",
@@ -315,13 +293,9 @@ test("5. User-override guard prevents non-forced defaults from overwriting uploa
   });
   app.state.defaults.templatesLoadedByUser = true;
 
-  const excelResult = await app.loadDefaultExcel({ force: false, syncStudio: false });
   const tmplResult = await app.loadDefaultTemplates({ force: false, syncStudio: false });
 
-  assert.equal(excelResult, false);
   assert.equal(tmplResult, false);
-  assert.equal(app.state.schools.length, 1);
-  assert.equal(app.state.schools[0]["School Name"], "Custom Uploaded Elementary");
   assert.equal(app.state.templates.size, 1);
   assert.ok(app.state.templates.has("custom::MyTemplate.docx"));
 });

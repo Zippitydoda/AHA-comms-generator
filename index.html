@@ -59,13 +59,10 @@
         <!-- Excel Upload Card -->
         <div class="card upload-card" id="excelDropzone">
           <div class="card-header">
-            <div class="card-header-left">
-              <span class="step-badge">Step 1</span>
-              <h3>Merge Spreadsheet (<code>.xlsx</code>)</h3>
-            </div>
-            <button type="button" id="loadDefaultExcelBtn" class="link-btn hidden" title="Load default FY27 School Task Tracker spreadsheet">Use Default</button>
+            <span class="step-badge">Step 1</span>
+            <h3>Merge Spreadsheet (<code>.xlsx</code>)</h3>
           </div>
-          <p class="card-desc">Defaults to <code>FY27 School Task Tracker - Amanda.xlsx</code> (reads the <code>Comms</code> tab automatically). Drop or choose any <code>.xlsx</code> workbook anytime to replace it.</p>
+          <p class="card-desc">Upload your KHC tracker workbook (uses the <code>Comms</code> tab automatically) or <code>Comms Merge.xlsx</code> containing school names, contacts, URLs, incentives, and event dates.</p>
 
           <label class="drop-area" id="excelDropLabel">
             <input type="file" id="excelInput" accept=".xlsx,.xls" hidden />

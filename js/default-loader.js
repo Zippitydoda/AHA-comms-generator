@@ -39,7 +39,7 @@ function base64ToArrayBuffer(base64) {
 function getDefaultManifest() {
   if (typeof window === "undefined") return null;
   const manifest = window.KHC_DEFAULT_MANIFEST;
-  if (!manifest || !manifest.excel || !Array.isArray(manifest.templates)) {
+  if (!manifest || !Array.isArray(manifest.templates)) {
     return null;
   }
   return manifest;
@@ -50,11 +50,7 @@ function findBundleEntryForAsset(assetItem) {
     return null;
   }
   const bundle = window.KHC_DEFAULT_BUNDLE;
-  const candidates = [];
-  if (bundle.excel) candidates.push(bundle.excel);
-  if (Array.isArray(bundle.templates)) {
-    candidates.push(...bundle.templates);
-  }
+  const candidates = Array.isArray(bundle.templates) ? bundle.templates : [];
 
   return (
     candidates.find((entry) => assetItem.path && entry.path === assetItem.path) ||

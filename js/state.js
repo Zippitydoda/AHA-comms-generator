@@ -182,11 +182,8 @@ const state = {
     previewItemId: "",
   },
   defaults: {
-    excelLoadedByUser: false,
     templatesLoadedByUser: false,
-    excelIsDefault: false,
     templatesAreDefault: false,
-    loadingExcel: false,
     loadingTemplates: false,
   },
 };
