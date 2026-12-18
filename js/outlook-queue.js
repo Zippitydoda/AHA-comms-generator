@@ -854,9 +854,7 @@ function wireOutlookQueueEvents() {
 
   if (defaultTimeInput) {
     defaultTimeInput.addEventListener("change", (e) => {
-      const nextTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(e.target.value)
-        ? e.target.value
-        : "08:00";
+      const nextTime = normalizeTimeHHMM(e.target.value, "08:00");
       state.outlookQueue.defaultSendTime = nextTime;
       for (const item of state.outlookQueue.items) {
         const ov = state.outlookQueue.userOverrides.get(item.id);

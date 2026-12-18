@@ -70,11 +70,6 @@ function getMimeTypeForFilename(filePath) {
   return MIME_BY_EXT[ext] || "application/octet-stream";
 }
 
-function isDividerLine(text) {
-  const t = String(text || "").trim();
-  return /^[-—–_]{3,}$/.test(t);
-}
-
 function isGreetingLine(text) {
   return /^(?:hello|hi|dear|good\s+(?:morning|afternoon|evening))\b/i.test(String(text || "").trim());
 }
@@ -121,14 +116,14 @@ function parseNumberingFormats(numberingXmlString) {
   const absNodes = doc.getElementsByTagNameNS(W_NS, "abstractNum");
   for (let i = 0; i < absNodes.length; i++) {
     const abs = absNodes[i];
-    const absId = abs.getAttributeNS(W_NS, "abstractNumId") || abs.getAttribute("w:abstractNumId");
+    const absId = getWAttr(abs, "abstractNumId");
     if (!absId) continue;
     const lvls = abs.getElementsByTagNameNS(W_NS, "lvl");
     for (let j = 0; j < lvls.length; j++) {
       const lvl = lvls[j];
-      const ilvl = lvl.getAttributeNS(W_NS, "ilvl") || lvl.getAttribute("w:ilvl") || "0";
+      const ilvl = getWAttr(lvl, "ilvl") || "0";
       const fmtEl = lvl.getElementsByTagNameNS(W_NS, "numFmt")[0];
-      const val = fmtEl ? fmtEl.getAttributeNS(W_NS, "val") || fmtEl.getAttribute("w:val") || "" : "";
+      const val = fmtEl ? getWAttr(fmtEl, "val") : "";
       abstractFormats.set(`${absId}:${ilvl}`, val.toLowerCase() === "bullet" ? "ul" : "ol");
     }
   }
@@ -136,10 +131,10 @@ function parseNumberingFormats(numberingXmlString) {
   const numNodes = doc.getElementsByTagNameNS(W_NS, "num");
   for (let i = 0; i < numNodes.length; i++) {
     const num = numNodes[i];
-    const numId = num.getAttributeNS(W_NS, "numId") || num.getAttribute("w:numId");
+    const numId = getWAttr(num, "numId");
     if (!numId) continue;
     const refEl = num.getElementsByTagNameNS(W_NS, "abstractNumId")[0];
-    const absId = refEl ? refEl.getAttributeNS(W_NS, "val") || refEl.getAttribute("w:val") : "";
+    const absId = refEl ? getWAttr(refEl, "val") : "";
     if (!absId) continue;
     for (let ilvl = 0; ilvl <= 8; ilvl++) {
       const key = `${absId}:${ilvl}`;
@@ -210,66 +205,60 @@ function extractBodyBlocks(bodyEl) {
   return blocks;
 }
 
-function extractSubjectAndBodyBlocks(blocks, context = {}) {
-  let firstIdx = 0;
-  while (firstIdx < blocks.length && !blocks[firstIdx].text && !blocks[firstIdx].hasBlip) {
-    firstIdx++;
+function isBlankBlock(block) {
+  return !block.text && !block.hasBlip;
+}
+
+function skipBlankBlocks(blocks, startIdx) {
+  let idx = startIdx;
+  while (idx < blocks.length && isBlankBlock(blocks[idx])) {
+    idx++;
   }
-  if (firstIdx >= blocks.length) {
-    return {
-      subject: buildFallbackEmailSubject(context.schoolName, context.templateName),
-      bodyBlocks: [],
-    };
+  return idx;
+}
+
+function advancePastLeadingDivider(blocks, startIdx) {
+  let idx = skipBlankBlocks(blocks, startIdx);
+  if (idx < blocks.length && isDividerLine(blocks[idx].text)) {
+    idx++;
   }
+  return idx;
+}
 
-  const firstBlock = blocks[firstIdx];
-
-  // Helper to resolve `Subject: ...` or `Subject:` + next paragraph
-  const readSubjectAt = (idx) => {
-    const m = blocks[idx].text.match(/^subject\s*:\s*(.*)$/i);
-    if (!m) return null;
-    const inline = m[1].trim();
-    if (inline) {
-      return { subject: inline, afterSubjectIdx: idx + 1 };
-    }
-    let nextIdx = idx + 1;
-    while (nextIdx < blocks.length && !blocks[nextIdx].text && !blocks[nextIdx].hasBlip) {
-      nextIdx++;
-    }
-    if (
-      nextIdx < blocks.length &&
-      blocks[nextIdx].type === "p" &&
-      blocks[nextIdx].text &&
-      !isDividerLine(blocks[nextIdx].text)
-    ) {
-      return { subject: blocks[nextIdx].text.trim(), afterSubjectIdx: nextIdx + 1 };
-    }
-    return { subject: "", afterSubjectIdx: idx + 1 };
-  };
-
-  // Pattern 1: Leading `Subject:` line
-  if (firstBlock.type === "p") {
-    const leadingSubj = readSubjectAt(firstIdx);
-    if (leadingSubj && leadingSubj.subject) {
-      let bodyStart = leadingSubj.afterSubjectIdx;
-      while (bodyStart < blocks.length && !blocks[bodyStart].text && !blocks[bodyStart].hasBlip) {
-        bodyStart++;
-      }
-      if (bodyStart < blocks.length && isDividerLine(blocks[bodyStart].text)) {
-        bodyStart++;
-      }
-      return { subject: leadingSubj.subject, bodyBlocks: blocks.slice(bodyStart) };
-    }
+function readSubjectAt(blocks, idx) {
+  const m = blocks[idx].text.match(/^subject\s*:\s*(.*)$/i);
+  if (!m) return null;
+  const inline = m[1].trim();
+  if (inline) {
+    return { subject: inline, afterSubjectIdx: idx + 1 };
   }
+  const nextIdx = skipBlankBlocks(blocks, idx + 1);
+  if (
+    nextIdx < blocks.length &&
+    blocks[nextIdx].type === "p" &&
+    blocks[nextIdx].text &&
+    !isDividerLine(blocks[nextIdx].text)
+  ) {
+    return { subject: blocks[nextIdx].text.trim(), afterSubjectIdx: nextIdx + 1 };
+  }
+  return { subject: "", afterSubjectIdx: idx + 1 };
+}
 
-  // Pattern 2: School Package header block (`Email #1...` / `---` / `Subject: ...` / `---` before greeting)
+function matchLeadingSubject(blocks, firstIdx) {
+  if (blocks[firstIdx].type !== "p") return null;
+  const parsed = readSubjectAt(blocks, firstIdx);
+  if (!parsed || !parsed.subject) return null;
+  const bodyStart = advancePastLeadingDivider(blocks, parsed.afterSubjectIdx);
+  return { subject: parsed.subject, bodyBlocks: blocks.slice(bodyStart) };
+}
+
+function matchPackageHeaderBlock(blocks, firstIdx) {
   const scanLimit = Math.min(blocks.length, firstIdx + 7);
   let sawTopDivider = false;
   let subjectIdx = -1;
   for (let i = firstIdx; i < scanLimit; i++) {
     const b = blocks[i];
-    if (b.type !== "p") break;
-    if (isGreetingLine(b.text)) break;
+    if (b.type !== "p" || isGreetingLine(b.text)) break;
     if (isDividerLine(b.text)) {
       sawTopDivider = true;
       continue;
@@ -279,50 +268,57 @@ function extractSubjectAndBodyBlocks(blocks, context = {}) {
       break;
     }
   }
-  if (subjectIdx !== -1) {
-    const pkgSubj = readSubjectAt(subjectIdx);
-    if (pkgSubj && pkgSubj.subject) {
-      let bodyStart = pkgSubj.afterSubjectIdx;
-      while (bodyStart < blocks.length && !blocks[bodyStart].text && !blocks[bodyStart].hasBlip) {
-        bodyStart++;
-      }
-      if (bodyStart < blocks.length && isDividerLine(blocks[bodyStart].text)) {
-        bodyStart++;
-      }
-      return { subject: pkgSubj.subject, bodyBlocks: blocks.slice(bodyStart) };
-    }
-  }
+  if (subjectIdx === -1) return null;
 
-  // Pattern 3: Secretary Email top title line directly before a greeting (or obvious title heading)
+  const parsed = readSubjectAt(blocks, subjectIdx);
+  if (!parsed || !parsed.subject) return null;
+  const bodyStart = advancePastLeadingDivider(blocks, parsed.afterSubjectIdx);
+  return { subject: parsed.subject, bodyBlocks: blocks.slice(bodyStart) };
+}
+
+function matchTitleBeforeGreeting(blocks, firstIdx) {
+  const firstBlock = blocks[firstIdx];
   if (
-    firstBlock.type === "p" &&
-    !firstBlock.hasBlip &&
-    firstBlock.text.length <= 120 &&
-    !isGreetingLine(firstBlock.text)
+    firstBlock.type !== "p" ||
+    firstBlock.hasBlip ||
+    firstBlock.text.length > 120 ||
+    isGreetingLine(firstBlock.text)
   ) {
-    let nextIdx = firstIdx + 1;
-    while (nextIdx < blocks.length && !blocks[nextIdx].text && !blocks[nextIdx].hasBlip) {
-      nextIdx++;
-    }
-    const nextIsGreeting = nextIdx < blocks.length && isGreetingLine(blocks[nextIdx].text);
-    const looksLikeTitleHeading =
-      /^[A-Z0-9\s#&'—–-]+$/.test(firstBlock.text) ||
-      /\b(?:khc\s*email\s*#?\d+|staff\s*email|kickoff\s*reminder|social\s*media|communication\s*plan)\b/i.test(
-        firstBlock.text
-      );
-    if (nextIsGreeting || looksLikeTitleHeading) {
-      return {
-        subject: firstBlock.text.trim(),
-        bodyBlocks: blocks.slice(firstIdx + 1),
-      };
-    }
+    return null;
   }
 
-  // Pattern 4: Body starts directly with greeting (or general text)
+  const nextIdx = skipBlankBlocks(blocks, firstIdx + 1);
+  const nextIsGreeting = nextIdx < blocks.length && isGreetingLine(blocks[nextIdx].text);
+  const looksLikeTitleHeading =
+    /^[A-Z0-9\s#&'—–-]+$/.test(firstBlock.text) ||
+    /\b(?:khc\s*email\s*#?\d+|staff\s*email|kickoff\s*reminder|social\s*media|communication\s*plan)\b/i.test(
+      firstBlock.text
+    );
+  if (!nextIsGreeting && !looksLikeTitleHeading) return null;
+
   return {
-    subject: buildFallbackEmailSubject(context.schoolName, context.templateName),
-    bodyBlocks: blocks.slice(firstIdx),
+    subject: firstBlock.text.trim(),
+    bodyBlocks: blocks.slice(firstIdx + 1),
   };
+}
+
+function extractSubjectAndBodyBlocks(blocks, context = {}) {
+  const firstIdx = skipBlankBlocks(blocks, 0);
+  if (firstIdx >= blocks.length) {
+    return {
+      subject: buildFallbackEmailSubject(context.schoolName, context.templateName),
+      bodyBlocks: [],
+    };
+  }
+
+  return (
+    matchLeadingSubject(blocks, firstIdx) ||
+    matchPackageHeaderBlock(blocks, firstIdx) ||
+    matchTitleBeforeGreeting(blocks, firstIdx) || {
+      subject: buildFallbackEmailSubject(context.schoolName, context.templateName),
+      bodyBlocks: blocks.slice(firstIdx),
+    }
+  );
 }
 
 function getRunInlineStyles(runEl) {
@@ -338,7 +334,7 @@ function getRunInlineStyles(runEl) {
   const styles = [];
   for (let child = rPr.firstChild; child; child = child.nextSibling) {
     if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
-    const val = child.getAttributeNS(W_NS, "val") || child.getAttribute("w:val") || "";
+    const val = getWAttr(child, "val");
     const isOff = val === "0" || val === "false" || val === "none";
 
     if (child.localName === "b" && !isOff) {
@@ -354,6 +350,7 @@ function getRunInlineStyles(runEl) {
       }
     } else if (child.localName === "sz" && /^\d+$/.test(val)) {
       const halfPts = Number(val);
+      // Skip 10pt-13pt body sizes so the email wrapper's 11pt base governs normal prose
       if (halfPts < 20 || halfPts > 26) {
         const pt = (halfPts / 2).toFixed(1).replace(/\.0$/, "");
         styles.push(`font-size:${pt}pt`);
@@ -369,8 +366,8 @@ function getParagraphListInfo(pEl, numberingMap) {
   if (!numPr) return null;
   const numIdEl = numPr.getElementsByTagNameNS(W_NS, "numId")[0];
   const ilvlEl = numPr.getElementsByTagNameNS(W_NS, "ilvl")[0];
-  const numId = numIdEl ? numIdEl.getAttributeNS(W_NS, "val") || numIdEl.getAttribute("w:val") : "";
-  const ilvl = ilvlEl ? ilvlEl.getAttributeNS(W_NS, "val") || ilvlEl.getAttribute("w:val") || "0" : "0";
+  const numId = numIdEl ? getWAttr(numIdEl, "val") : "";
+  const ilvl = (ilvlEl ? getWAttr(ilvlEl, "val") : "") || "0";
   if (!numId || numId === "0") return null;
   const tag = numberingMap.get(`${numId}:${ilvl}`) || numberingMap.get(`${numId}:0`) || "ul";
   return { tag, numId, ilvl };
@@ -380,217 +377,183 @@ function getParagraphAlignment(pEl) {
   const pPr = pEl.getElementsByTagNameNS(W_NS, "pPr")[0];
   if (!pPr) return "";
   const jc = pPr.getElementsByTagNameNS(W_NS, "jc")[0];
-  const val = jc ? (jc.getAttributeNS(W_NS, "val") || jc.getAttribute("w:val") || "").toLowerCase() : "";
+  const val = jc ? getWAttr(jc, "val").toLowerCase() : "";
   if (val === "center" || val === "right") return val;
   return "";
 }
 
-async function convertMergedDocxToEmail(docxBytes, context = {}) {
-  const zip = await JSZip.loadAsync(docxBytes);
-  const docFile = zip.file("word/document.xml");
-  if (!docFile) {
-    throw new Error("Merged .docx is missing word/document.xml.");
+async function resolveInlineImageCid(ctx, rId) {
+  if (!rId) return null;
+  const rel = ctx.relsMap.get(rId);
+  if (!rel || !rel.target) return null;
+  const zipPath = resolveWordMediaZipPath(rel.target);
+  if (!zipPath) return null;
+
+  if (ctx.mediaPathToCid.has(zipPath)) {
+    return ctx.mediaPathToCid.get(zipPath);
   }
 
-  const docXml = await docFile.async("string");
-  const xmlDoc = new DOMParser().parseFromString(docXml, "application/xml");
-  assertNoXmlParseError(xmlDoc);
+  const mediaEntry = ctx.zip.file(zipPath);
+  if (!mediaEntry) return null;
+  const mediaBytes = await mediaEntry.async("uint8array");
+  const cid = `img${ctx.inlineAttachments.length + 1}`;
+  const fileName = zipPath.split("/").pop() || `${cid}.png`;
+  const contentType = getMimeTypeForFilename(fileName);
+  const contentBytes = uint8ArrayToBase64(mediaBytes);
 
-  const relsFile = zip.file("word/_rels/document.xml.rels");
-  const relsMap = relsFile ? parseDocumentRelsMap(await relsFile.async("string")) : new Map();
+  ctx.mediaPathToCid.set(zipPath, cid);
+  ctx.inlineAttachments.push({
+    "@odata.type": "#microsoft.graph.fileAttachment",
+    name: fileName,
+    contentType,
+    contentId: cid,
+    isInline: true,
+    contentBytes,
+  });
+  ctx.previewDataUris[cid] = `data:${contentType};base64,${contentBytes}`;
+  return cid;
+}
 
-  const numFile = zip.file("word/numbering.xml");
-  const numberingMap = numFile ? parseNumberingFormats(await numFile.async("string")) : new Map();
+async function renderRunHtml(ctx, runEl) {
+  const css = getRunInlineStyles(runEl);
+  const innerParts = [];
+  let hasText = false;
 
-  const bodyEl = xmlDoc.getElementsByTagNameNS(W_NS, "body")[0];
-  const allBlocks = extractBodyBlocks(bodyEl);
-  const { subject, bodyBlocks } = extractSubjectAndBodyBlocks(allBlocks, context);
-
-  const inlineAttachments = [];
-  const previewDataUris = Object.create(null);
-  const mediaPathToCid = new Map();
-  const warnings = [];
-  const warningSet = new Set();
-
-  function addWarning(msg) {
-    if (msg && !warningSet.has(msg)) {
-      warningSet.add(msg);
-      warnings.push(msg);
-    }
-  }
-
-  async function resolveInlineImageCid(rId) {
-    if (!rId) return null;
-    const rel = relsMap.get(rId);
-    if (!rel || !rel.target) return null;
-    const zipPath = resolveWordMediaZipPath(rel.target);
-    if (!zipPath) return null;
-
-    if (mediaPathToCid.has(zipPath)) {
-      return mediaPathToCid.get(zipPath);
-    }
-
-    const mediaEntry = zip.file(zipPath);
-    if (!mediaEntry) return null;
-    const mediaBytes = await mediaEntry.async("uint8array");
-    const cid = `img${inlineAttachments.length + 1}`;
-    const fileName = zipPath.split("/").pop() || `${cid}.png`;
-    const contentType = getMimeTypeForFilename(fileName);
-    const contentBytes = uint8ArrayToBase64(mediaBytes);
-
-    mediaPathToCid.set(zipPath, cid);
-    inlineAttachments.push({
-      "@odata.type": "#microsoft.graph.fileAttachment",
-      name: fileName,
-      contentType,
-      contentId: cid,
-      isInline: true,
-      contentBytes,
-    });
-    previewDataUris[cid] = `data:${contentType};base64,${contentBytes}`;
-    return cid;
-  }
-
-  async function renderRunHtml(runEl) {
-    const css = getRunInlineStyles(runEl);
-    const innerParts = [];
-    let hasText = false;
-
-    for (let child = runEl.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType !== 1) continue;
-      if (child.namespaceURI === W_NS) {
-        if (child.localName === "t") {
-          const text = child.textContent || "";
-          if (text) {
-            hasText = true;
-            innerParts.push(escapeHtml(text));
-          }
-        } else if (child.localName === "br" || child.localName === "cr") {
-          const brType = child.getAttributeNS(W_NS, "type") || child.getAttribute("w:type");
-          if (!brType || brType === "textWrapping") {
-            innerParts.push("<br/>");
-          }
-        } else if (child.localName === "tab") {
-          innerParts.push("&emsp;");
-        } else if (child.localName === "drawing" || child.localName === "pict") {
-          const blips = child.getElementsByTagNameNS(A_NS, "blip");
-          const pictImgs = child.getElementsByTagNameNS(V_NS, "imagedata");
-          const rIds = [];
-          for (let b = 0; b < blips.length; b++) {
-            const rid = blips[b].getAttributeNS(R_NS, "embed") || blips[b].getAttribute("r:embed");
-            if (rid) rIds.push(rid);
-          }
-          for (let p = 0; p < pictImgs.length; p++) {
-            const rid =
-              pictImgs[p].getAttributeNS(R_NS, "id") ||
-              pictImgs[p].getAttribute("r:id") ||
-              pictImgs[p].getAttribute("o:relid");
-            if (rid) rIds.push(rid);
-          }
-          for (const rid of rIds) {
-            const cid = await resolveInlineImageCid(rid);
-            if (cid) {
-              innerParts.push(
-                `<img src="cid:${escapeHtml(cid)}" alt="" style="max-width:600px;width:100%;height:auto;display:block;margin:12px 0;border:0;" />`
-              );
-            }
-          }
-        }
+  for (let child = runEl.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
+    if (child.localName === "t") {
+      const text = child.textContent || "";
+      if (text) {
+        hasText = true;
+        innerParts.push(escapeHtml(text));
       }
-    }
-
-    const inner = innerParts.join("");
-    if (!inner) return "";
-    if (!hasText) return inner;
-    return css ? `<span style="${css}">${inner}</span>` : inner;
-  }
-
-  async function renderParagraphInnerHtml(pEl) {
-    const out = [];
-    for (let child = pEl.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
-      if (child.localName === "r") {
-        out.push(await renderRunHtml(child));
-      } else if (child.localName === "hyperlink") {
-        const rId = child.getAttributeNS(R_NS, "id") || child.getAttribute("r:id") || "";
-        const anchor = child.getAttributeNS(W_NS, "anchor") || child.getAttribute("w:anchor") || "";
-        const rel = rId ? relsMap.get(rId) : null;
-        const target = rel ? rel.target : anchor ? `#${anchor}` : "";
-
-        if (/replace-me|replace-google-folder/i.test(target)) {
-          addWarning(`Unreplaced link target (${target})`);
-        }
-
-        const linkRuns = getDirectChildRuns(child);
-        const linkParts = [];
-        for (const r of linkRuns) {
-          linkParts.push(await renderRunHtml(r));
-        }
-        const linkInner = linkParts.join("");
-        if (!linkInner) continue;
-
-        if (target && isSafePreviewHref(target)) {
-          out.push(
-            `<a href="${escapeHtml(target)}" target="_blank" rel="noopener noreferrer" style="color:#1d4ed8;text-decoration:underline;">${linkInner}</a>`
+    } else if (child.localName === "br" || child.localName === "cr") {
+      const brType = getWAttr(child, "type");
+      if (!brType || brType === "textWrapping") {
+        innerParts.push("<br/>");
+      }
+    } else if (child.localName === "tab") {
+      innerParts.push("&emsp;");
+    } else if (child.localName === "drawing" || child.localName === "pict") {
+      const blips = child.getElementsByTagNameNS(A_NS, "blip");
+      const pictImgs = child.getElementsByTagNameNS(V_NS, "imagedata");
+      const rIds = [];
+      for (let b = 0; b < blips.length; b++) {
+        const rid = getXmlAttr(blips[b], R_NS, "r", "embed");
+        if (rid) rIds.push(rid);
+      }
+      for (let p = 0; p < pictImgs.length; p++) {
+        const rid =
+          getXmlAttr(pictImgs[p], R_NS, "r", "id") ||
+          pictImgs[p].getAttribute("o:relid") ||
+          "";
+        if (rid) rIds.push(rid);
+      }
+      for (const rid of rIds) {
+        const cid = await resolveInlineImageCid(ctx, rid);
+        if (cid) {
+          innerParts.push(
+            `<img src="cid:${escapeHtml(cid)}" alt="" style="max-width:600px;width:100%;height:auto;display:block;margin:12px 0;border:0;" />`
           );
-        } else {
-          out.push(linkInner);
-        }
-      } else if (child.localName === "smartTag" || child.localName === "ins") {
-        for (const r of getDirectChildRuns(child)) {
-          out.push(await renderRunHtml(r));
-        }
-      } else if (child.localName === "sdt") {
-        const contents = child.getElementsByTagNameNS(W_NS, "sdtContent");
-        for (let s = 0; s < contents.length; s++) {
-          for (const r of getDirectChildRuns(contents[s])) {
-            out.push(await renderRunHtml(r));
-          }
         }
       }
     }
-    return out.join("");
   }
 
-  async function renderTableHtml(tblEl) {
-    const rowsHtml = [];
-    for (let child = tblEl.firstChild; child; child = child.nextSibling) {
-      if (child.nodeType !== 1 || child.namespaceURI !== W_NS || child.localName !== "tr") {
+  const inner = innerParts.join("");
+  if (!inner) return "";
+  if (!hasText) return inner;
+  return css ? `<span style="${css}">${inner}</span>` : inner;
+}
+
+async function renderParagraphInnerHtml(ctx, pEl) {
+  const out = [];
+  for (let child = pEl.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1 || child.namespaceURI !== W_NS) continue;
+    if (child.localName === "r") {
+      out.push(await renderRunHtml(ctx, child));
+    } else if (child.localName === "hyperlink") {
+      const rId = getXmlAttr(child, R_NS, "r", "id");
+      const anchor = getWAttr(child, "anchor");
+      const rel = rId ? ctx.relsMap.get(rId) : null;
+      const target = rel ? rel.target : anchor ? `#${anchor}` : "";
+
+      const unreplacedTarget = Object.values(HYPERLINK_PLACEHOLDER_TARGETS).some((ph) =>
+        target.toLowerCase().includes(ph.replace(/^https?:\/\//, ""))
+      );
+      if (unreplacedTarget) {
+        ctx.addWarning(`Unreplaced link target (${target})`);
+      }
+
+      const linkParts = [];
+      for (const r of getDirectChildRuns(child)) {
+        linkParts.push(await renderRunHtml(ctx, r));
+      }
+      const linkInner = linkParts.join("");
+      if (!linkInner) continue;
+
+      if (target && isSafePreviewHref(target)) {
+        out.push(
+          `<a href="${escapeHtml(target)}" target="_blank" rel="noopener noreferrer" style="color:#1d4ed8;text-decoration:underline;">${linkInner}</a>`
+        );
+      } else {
+        out.push(linkInner);
+      }
+    } else if (child.localName === "smartTag" || child.localName === "ins") {
+      for (const r of getDirectChildRuns(child)) {
+        out.push(await renderRunHtml(ctx, r));
+      }
+    } else if (child.localName === "sdt") {
+      const contents = child.getElementsByTagNameNS(W_NS, "sdtContent");
+      for (let s = 0; s < contents.length; s++) {
+        for (const r of getDirectChildRuns(contents[s])) {
+          out.push(await renderRunHtml(ctx, r));
+        }
+      }
+    }
+  }
+  return out.join("");
+}
+
+async function renderTableHtml(ctx, tblEl) {
+  const rowsHtml = [];
+  for (let child = tblEl.firstChild; child; child = child.nextSibling) {
+    if (child.nodeType !== 1 || child.namespaceURI !== W_NS || child.localName !== "tr") {
+      continue;
+    }
+    const cellsHtml = [];
+    for (let tc = child.firstChild; tc; tc = tc.nextSibling) {
+      if (tc.nodeType !== 1 || tc.namespaceURI !== W_NS || tc.localName !== "tc") {
         continue;
       }
-      const cellsHtml = [];
-      for (let tc = child.firstChild; tc; tc = tc.nextSibling) {
-        if (tc.nodeType !== 1 || tc.namespaceURI !== W_NS || tc.localName !== "tc") {
-          continue;
+      const cellBlocks = [];
+      for (let n = tc.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType !== 1 || n.namespaceURI !== W_NS) continue;
+        if (n.localName === "p") {
+          const pInner = await renderParagraphInnerHtml(ctx, n);
+          cellBlocks.push(
+            pInner
+              ? `<p style="margin:0 0 8px 0;line-height:1.45;">${pInner}</p>`
+              : `<p style="margin:0 0 8px 0;">&nbsp;</p>`
+          );
+        } else if (n.localName === "tbl") {
+          cellBlocks.push(await renderTableHtml(ctx, n));
         }
-        const cellBlocks = [];
-        for (let n = tc.firstChild; n; n = n.nextSibling) {
-          if (n.nodeType !== 1 || n.namespaceURI !== W_NS) continue;
-          if (n.localName === "p") {
-            const pInner = await renderParagraphInnerHtml(n);
-            cellBlocks.push(
-              pInner
-                ? `<p style="margin:0 0 8px 0;line-height:1.45;">${pInner}</p>`
-                : `<p style="margin:0 0 8px 0;">&nbsp;</p>`
-            );
-          } else if (n.localName === "tbl") {
-            cellBlocks.push(await renderTableHtml(n));
-          }
-        }
-        cellsHtml.push(
-          `<td valign="top" style="padding:8px 10px;border:1px solid #d4cdca;vertical-align:top;">${cellBlocks.join("")}</td>`
-        );
       }
-      if (cellsHtml.length > 0) {
-        rowsHtml.push(`<tr>${cellsHtml.join("")}</tr>`);
-      }
+      cellsHtml.push(
+        `<td valign="top" style="padding:8px 10px;border:1px solid #d4cdca;vertical-align:top;">${cellBlocks.join("")}</td>`
+      );
     }
-    return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;margin:12px 0;width:100%;max-width:640px;">${rowsHtml.join("")}</table>`;
+    if (cellsHtml.length > 0) {
+      rowsHtml.push(`<tr>${cellsHtml.join("")}</tr>`);
+    }
   }
+  return `<table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;margin:12px 0;width:100%;max-width:640px;">${rowsHtml.join("")}</table>`;
+}
 
-  // Trim trailing empty spacer paragraphs while preserving meaningful breaks
+async function renderBodyBlocksToEmail(ctx, bodyBlocks) {
   let endIdx = bodyBlocks.length;
-  while (endIdx > 0 && !bodyBlocks[endIdx - 1].text && !bodyBlocks[endIdx - 1].hasBlip) {
+  while (endIdx > 0 && isBlankBlock(bodyBlocks[endIdx - 1])) {
     endIdx--;
   }
 
@@ -611,7 +574,7 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
     if (block.type === "tbl") {
       closeOpenList();
       consecutiveBlanks = 0;
-      htmlFragments.push(await renderTableHtml(block.el));
+      htmlFragments.push(await renderTableHtml(ctx, block.el));
       if (block.text) plainLines.push(block.text);
       continue;
     }
@@ -624,7 +587,7 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
       continue;
     }
 
-    const innerHtml = await renderParagraphInnerHtml(block.el);
+    const innerHtml = await renderParagraphInnerHtml(ctx, block.el);
     if (!innerHtml) {
       closeOpenList();
       consecutiveBlanks++;
@@ -638,7 +601,7 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
     consecutiveBlanks = 0;
     if (block.text) plainLines.push(block.text);
 
-    const listInfo = getParagraphListInfo(block.el, numberingMap);
+    const listInfo = getParagraphListInfo(block.el, ctx.numberingMap);
     if (listInfo) {
       if (openListTag !== listInfo.tag) {
         closeOpenList();
@@ -658,16 +621,56 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
   }
   closeOpenList();
 
-  const plainText = plainLines.join("\n").trim();
-  const leftoverSubjectTags = subject.match(/\{\{[^{}]+\}\}/g);
-  const leftoverBodyTags = plainText.match(/\{\{[^{}]+\}\}/g);
+  return {
+    htmlFragments,
+    plainText: plainLines.join("\n").trim(),
+  };
+}
+
+async function convertMergedDocxToEmail(docxBytes, context = {}) {
+  const zip = await JSZip.loadAsync(docxBytes);
+  const docFile = zip.file("word/document.xml");
+  if (!docFile) {
+    throw new Error("Merged .docx is missing word/document.xml.");
+  }
+
+  const xmlDoc = new DOMParser().parseFromString(await docFile.async("string"), "application/xml");
+  assertNoXmlParseError(xmlDoc);
+
+  const relsFile = zip.file("word/_rels/document.xml.rels");
+  const relsMap = relsFile ? parseDocumentRelsMap(await relsFile.async("string")) : new Map();
+
+  const numFile = zip.file("word/numbering.xml");
+  const numberingMap = numFile ? parseNumberingFormats(await numFile.async("string")) : new Map();
+
+  const bodyEl = xmlDoc.getElementsByTagNameNS(W_NS, "body")[0];
+  const allBlocks = extractBodyBlocks(bodyEl);
+  const { subject, bodyBlocks } = extractSubjectAndBodyBlocks(allBlocks, context);
+
+  const warnings = [];
+  const warningSet = new Set();
+  const ctx = {
+    zip,
+    relsMap,
+    numberingMap,
+    inlineAttachments: [],
+    previewDataUris: Object.create(null),
+    mediaPathToCid: new Map(),
+    addWarning(msg) {
+      if (msg && !warningSet.has(msg)) {
+        warningSet.add(msg);
+        warnings.push(msg);
+      }
+    },
+  };
+
+  const { htmlFragments, plainText } = await renderBodyBlocksToEmail(ctx, bodyBlocks);
   const allLeftovers = [
-    ...(leftoverSubjectTags || []),
-    ...(leftoverBodyTags || []),
+    ...(subject.match(MERGE_TOKEN_RE) || []),
+    ...(plainText.match(MERGE_TOKEN_RE) || []),
   ];
   if (allLeftovers.length > 0) {
-    const uniq = Array.from(new Set(allLeftovers));
-    addWarning(`Unmerged tag(s): ${uniq.join(", ")}`);
+    ctx.addWarning(`Unmerged tag(s): ${Array.from(new Set(allLeftovers)).join(", ")}`);
   }
 
   const htmlBody = [
@@ -685,8 +688,8 @@ async function convertMergedDocxToEmail(docxBytes, context = {}) {
     subject,
     htmlBody,
     plainText,
-    inlineAttachments,
-    previewDataUris,
+    inlineAttachments: ctx.inlineAttachments,
+    previewDataUris: ctx.previewDataUris,
     warnings,
   };
 }

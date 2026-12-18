@@ -113,18 +113,21 @@ function escapeHtml(str) {
     .replace(/'/g, "&#39;");
 }
 
+const HTTP_HOST_RE = /^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[:/?#]|$)/i;
+
 function normalizeHttpUrl(val) {
+  // Treat numeric/string "0" as empty (Excel blank-formula artifact)
   if (val === 0) return "";
   const s = cleanStr(val);
   if (!s || s === "0" || /[\s\x00-\x1f]/.test(s)) return "";
   if (/^https?:\/\//i.test(s)) {
-    return /^https?:\/\/(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[:/?#]|$)/i.test(s) ? s : "";
+    const afterScheme = s.replace(/^https?:\/\//i, "");
+    return HTTP_HOST_RE.test(afterScheme) ? s : "";
   }
   // Reject non-HTTP(S) URI schemes (javascript:, data:, vbscript:, file:, etc.)
   if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return "";
   const stripped = s.replace(/^\/+/, "");
-  if (!/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?:[:/?#]|$)/i.test(stripped)) return "";
-  return `https://${stripped}`;
+  return HTTP_HOST_RE.test(stripped) ? `https://${stripped}` : "";
 }
 
 function isSafePreviewHref(href) {
@@ -300,10 +303,13 @@ function getLocalTimeZoneName() {
   }
 }
 
+function normalizeTimeHHMM(val, fallback = "08:00") {
+  const trimmed = String(val || "").trim();
+  return /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(trimmed) ? trimmed : fallback;
+}
+
 function buildUtcIsoFromLocalDateAndTime(isoDate, timeHHMM = "08:00", nowMs = Date.now()) {
-  const normTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(timeHHMM || "").trim())
-    ? String(timeHHMM).trim()
-    : "08:00";
+  const normTime = normalizeTimeHHMM(timeHHMM, "08:00");
   const normDate = toIsoDateInputValue(isoDate);
   if (!normDate) {
     return {
@@ -397,6 +403,9 @@ function buildReplacements(row, excelDateColumns = null) {
     "{{FinalSocialMedia}}": formatDateText(row["Final Social Media"]),
   };
 
+  const seenTextMapNorms = new Set(
+    Object.keys(textMap).map((k) => normalizeMergeKey(k)).filter(Boolean)
+  );
   const normalizedMap = Object.create(null);
 
   // Dynamically populate from every non-internal column present on the row
@@ -412,21 +421,24 @@ function buildReplacements(row, excelDateColumns = null) {
     };
 
     // Expose extra columns in textMap under a canonical {{NoSpaces}} key too
-    const canonicalTag = `{{${colName.replace(/\s+/g, "")}}}`;
-    const alreadyInTextMap = Object.keys(textMap).some(
-      (k) => normalizeMergeKey(k) === norm
-    );
-    if (!alreadyInTextMap) {
-      textMap[canonicalTag] = formatted;
+    if (!seenTextMapNorms.has(norm)) {
+      seenTextMapNorms.add(norm);
+      textMap[`{{${colName.replace(/\s+/g, "")}}}`] = formatted;
     }
   }
 
   // Register legacy aliases only when not shadowing an exact Excel column
   for (const [aliasNorm, targetCol] of Object.entries(MERGE_KEY_ALIASES)) {
-    if (targetCol in (row || {}) && !(aliasNorm in normalizedMap)) {
+    const targetNorm = normalizeMergeKey(targetCol);
+    if (
+      targetCol in (row || {}) &&
+      targetNorm &&
+      targetNorm in normalizedMap &&
+      !(aliasNorm in normalizedMap)
+    ) {
       normalizedMap[aliasNorm] = {
         col: targetCol,
-        value: formatMergeColumnValue(targetCol, row[targetCol], dateCols),
+        value: normalizedMap[targetNorm].value,
         isIncentives: false,
       };
     }

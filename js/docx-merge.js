@@ -5,6 +5,23 @@ const XML_NS = "http://www.w3.org/XML/1998/namespace";
 const DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 const DOCX_TEXT_XML_RE = /^word\/(document|header\d*|footer\d*)\.xml$/i;
 const DOCX_RELS_RE = /^word\/_rels\/.*\.rels$/i;
+const MERGE_TOKEN_RE = /\{\{[^{}]+\}\}/g;
+const HYPERLINK_PLACEHOLDER_TARGETS = {
+  friendlyUrl: "https://replace-me",
+  driveLink: "https://replace-google-folder",
+};
+
+function getXmlAttr(el, ns, prefix, localName) {
+  return el.getAttributeNS(ns, localName) || el.getAttribute(`${prefix}:${localName}`) || "";
+}
+
+function getWAttr(el, localName) {
+  return getXmlAttr(el, W_NS, "w", localName);
+}
+
+function isDividerLine(text) {
+  return /^[-—–_]{3,}$/.test(String(text || "").trim());
+}
 
 function assertNoXmlParseError(xmlDoc) {
   if (xmlDoc && typeof xmlDoc.getElementsByTagName === "function") {
@@ -54,7 +71,7 @@ function getRunText(runEl) {
     if (local === "t") {
       out += child.textContent || "";
     } else if (local === "br" || local === "cr") {
-      const typeAttr = child.getAttributeNS(W_NS, "type") || child.getAttribute("w:type");
+      const typeAttr = getWAttr(child, "type");
       if (!typeAttr || typeAttr === "textWrapping") {
         out += "\n";
       }
@@ -75,13 +92,12 @@ function setRunText(xmlDoc, runEl, newText) {
   for (let child = runEl.firstChild; child; child = child.nextSibling) {
     if (child.nodeType !== 1) continue;
     const local = child.localName;
+    const brType = local === "br" ? getWAttr(child, "type") : "";
     const isRemovableTextNode =
       local === "t" ||
       local === "cr" ||
       local === "tab" ||
-      (local === "br" &&
-        (!((child.getAttributeNS(W_NS, "type") || child.getAttribute("w:type"))) ||
-          (child.getAttributeNS(W_NS, "type") || child.getAttribute("w:type")) === "textWrapping"));
+      (local === "br" && (!brType || brType === "textWrapping"));
 
     if (isRemovableTextNode) {
       seenTextChild = true;
@@ -162,18 +178,67 @@ function forEachParagraphRunGroup(xmlDoc, callback) {
   }
 }
 
+function findRunSpanForRange(runTexts, matchStart, matchEnd) {
+  let pos = 0;
+  let firstIdx = null;
+  let lastIdx = null;
+  let firstOffset = 0;
+  let lastOffset = 0;
+
+  for (let i = 0; i < runTexts.length; i++) {
+    const runStart = pos;
+    const runEnd = pos + runTexts[i].length;
+    if (firstIdx === null && runEnd > matchStart) {
+      firstIdx = i;
+      firstOffset = matchStart - runStart;
+    }
+    if (runStart < matchEnd) {
+      lastIdx = i;
+      lastOffset = matchEnd - runStart;
+    }
+    pos = runEnd;
+    if (pos >= matchEnd) break;
+  }
+
+  if (firstIdx === null || lastIdx === null) return null;
+  return { firstIdx, lastIdx, firstOffset, lastOffset };
+}
+
+function spliceRunsWithReplacement(xmlDoc, runs, runTexts, span, replacementValue) {
+  const { firstIdx, lastIdx, firstOffset, lastOffset } = span;
+  if (firstIdx === lastIdx) {
+    const text = runTexts[firstIdx];
+    setRunText(
+      xmlDoc,
+      runs[firstIdx],
+      text.slice(0, firstOffset) + replacementValue + text.slice(lastOffset)
+    );
+    return;
+  }
+
+  setRunText(
+    xmlDoc,
+    runs[firstIdx],
+    runTexts[firstIdx].slice(0, firstOffset) + replacementValue
+  );
+  for (let i = firstIdx + 1; i < lastIdx; i++) {
+    setRunText(xmlDoc, runs[i], "");
+  }
+  setRunText(xmlDoc, runs[lastIdx], runTexts[lastIdx].slice(lastOffset));
+}
+
 function replaceInRuns(xmlDoc, runs, replacements, normalizedMap = null) {
   if (!runs || runs.length === 0) return;
 
   const lookup = normalizedMap || buildNormalizedLookupFromMap(replacements);
   if (!lookup || Object.keys(lookup).length === 0) return;
 
+  const tokenRegex = new RegExp(MERGE_TOKEN_RE.source, "g");
   let searchFrom = 0;
   let runTexts = runs.map(getRunText);
   let fullText = runTexts.join("");
 
   while (true) {
-    const tokenRegex = /\{\{[^{}]+\}\}/g;
     tokenRegex.lastIndex = searchFrom;
     const match = tokenRegex.exec(fullText);
     if (!match) break;
@@ -190,28 +255,8 @@ function replaceInRuns(xmlDoc, runs, replacements, normalizedMap = null) {
       continue;
     }
 
-    let pos = 0;
-    let firstIdx = null;
-    let lastIdx = null;
-    let firstOffset = 0;
-    let lastOffset = 0;
-
-    for (let i = 0; i < runs.length; i++) {
-      const runStart = pos;
-      const runEnd = pos + runTexts[i].length;
-      if (firstIdx === null && runEnd > matchStart) {
-        firstIdx = i;
-        firstOffset = matchStart - runStart;
-      }
-      if (runStart < matchEnd) {
-        lastIdx = i;
-        lastOffset = matchEnd - runStart;
-      }
-      pos = runEnd;
-      if (pos >= matchEnd) break;
-    }
-
-    if (firstIdx === null || lastIdx === null) break;
+    const span = findRunSpanForRange(runTexts, matchStart, matchEnd);
+    if (!span) break;
 
     let replacementValue = entry.value;
     if (
@@ -223,25 +268,7 @@ function replaceInRuns(xmlDoc, runs, replacements, normalizedMap = null) {
       replacementValue = "\n" + replacementValue;
     }
 
-    if (firstIdx === lastIdx) {
-      const t = runTexts[firstIdx];
-      setRunText(
-        xmlDoc,
-        runs[firstIdx],
-        t.slice(0, firstOffset) + replacementValue + t.slice(lastOffset)
-      );
-    } else {
-      setRunText(
-        xmlDoc,
-        runs[firstIdx],
-        runTexts[firstIdx].slice(0, firstOffset) + replacementValue
-      );
-      for (let i = firstIdx + 1; i < lastIdx; i++) {
-        setRunText(xmlDoc, runs[i], "");
-      }
-      setRunText(xmlDoc, runs[lastIdx], runTexts[lastIdx].slice(lastOffset));
-    }
-
+    spliceRunsWithReplacement(xmlDoc, runs, runTexts, span, replacementValue);
     searchFrom = matchStart + replacementValue.length;
     runTexts = runs.map(getRunText);
     fullText = runTexts.join("");
@@ -269,7 +296,7 @@ function extractPlaceholdersFromXmlString(xmlString, foundSet, foundList) {
   forEachParagraphRunGroup(xmlDoc, (runs) => {
     if (!runs || runs.length === 0) return;
     const text = runs.map(getRunText).join("");
-    const matches = text.match(/\{\{[^{}]+\}\}/g);
+    const matches = text.match(MERGE_TOKEN_RE);
     if (!matches) return;
     for (const token of matches) {
       const key = token.trim();
@@ -343,54 +370,48 @@ function analyzeTemplateMergeFields(
   return { matched, unmatched };
 }
 
-function updateHyperlinksInRelsXml(relsXmlString, friendlyUrl, driveLink) {
+function forEachHyperlinkRelationship(relsXmlString, visitor) {
   const xmlDoc = new DOMParser().parseFromString(relsXmlString, "application/xml");
   assertNoXmlParseError(xmlDoc);
 
   const rels = xmlDoc.getElementsByTagName("Relationship");
-  let changed = false;
-
   for (let i = 0; i < rels.length; i++) {
     const rel = rels[i];
     const type = rel.getAttribute("Type") || "";
     if (!type.toLowerCase().includes("hyperlink")) continue;
+    const normalizedTarget = (rel.getAttribute("Target") || "")
+      .trim()
+      .replace(/\/+$/, "")
+      .toLowerCase();
+    visitor(rel, normalizedTarget);
+  }
+  return xmlDoc;
+}
 
-    const targetRaw = rel.getAttribute("Target") || "";
-    const normalized = targetRaw.trim().replace(/\/+$/, "").toLowerCase();
-
-    if (normalized === "https://replace-me" && friendlyUrl) {
+function updateHyperlinksInRelsXml(relsXmlString, friendlyUrl, driveLink) {
+  let changed = false;
+  const xmlDoc = forEachHyperlinkRelationship(relsXmlString, (rel, normalized) => {
+    if (normalized === HYPERLINK_PLACEHOLDER_TARGETS.friendlyUrl && friendlyUrl) {
       rel.setAttribute("Target", friendlyUrl);
       changed = true;
-    } else if (normalized === "https://replace-google-folder" && driveLink) {
+    } else if (normalized === HYPERLINK_PLACEHOLDER_TARGETS.driveLink && driveLink) {
       rel.setAttribute("Target", driveLink);
       changed = true;
     }
-  }
-
+  });
   return changed ? serializeXmlWithProlog(xmlDoc, relsXmlString) : relsXmlString;
 }
 
 function inspectRelsHyperlinkPlaceholders(relsXmlString) {
-  const xmlDoc = new DOMParser().parseFromString(relsXmlString, "application/xml");
-  assertNoXmlParseError(xmlDoc);
-
-  const rels = xmlDoc.getElementsByTagName("Relationship");
   let hasFriendlyUrlLink = false;
   let hasDriveFolderLink = false;
-
-  for (let i = 0; i < rels.length; i++) {
-    const rel = rels[i];
-    const type = rel.getAttribute("Type") || "";
-    if (!type.toLowerCase().includes("hyperlink")) continue;
-
-    const normalized = (rel.getAttribute("Target") || "").trim().replace(/\/+$/, "").toLowerCase();
-    if (normalized === "https://replace-me") {
+  forEachHyperlinkRelationship(relsXmlString, (_rel, normalized) => {
+    if (normalized === HYPERLINK_PLACEHOLDER_TARGETS.friendlyUrl) {
       hasFriendlyUrlLink = true;
-    } else if (normalized === "https://replace-google-folder") {
+    } else if (normalized === HYPERLINK_PLACEHOLDER_TARGETS.driveLink) {
       hasDriveFolderLink = true;
     }
-  }
-
+  });
   return { hasFriendlyUrlLink, hasDriveFolderLink };
 }
 
@@ -533,7 +554,7 @@ function stripSchoolEmailHeaderBlockFromXml(xmlString) {
 
   let firstDividerIdx = -1;
   for (let i = startIdx + 1; i < leadingParagraphs.length; i++) {
-    if (/^[-—–_]{3,}$/.test(getTrimmed(leadingParagraphs[i]))) {
+    if (isDividerLine(getTrimmed(leadingParagraphs[i]))) {
       firstDividerIdx = i;
       break;
     }
@@ -542,7 +563,7 @@ function stripSchoolEmailHeaderBlockFromXml(xmlString) {
 
   let secondDividerIdx = -1;
   for (let i = firstDividerIdx + 1; i < leadingParagraphs.length; i++) {
-    if (/^[-—–_]{3,}$/.test(getTrimmed(leadingParagraphs[i]))) {
+    if (isDividerLine(getTrimmed(leadingParagraphs[i]))) {
       secondDividerIdx = i;
       break;
     }

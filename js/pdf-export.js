@@ -1,6 +1,13 @@
 /* KHC Communication Merge Studio — Client-Side PDF Export Engine */
 
 const PDF_MIME = "application/pdf";
+const LETTER_WIDTH_PT = 612;
+const LETTER_HEIGHT_PT = 792;
+const PDF_BOTTOM_MARGIN_PT = 44;
+const PDF_CONT_TOP_MARGIN_PT = 40;
+const PDF_RENDER_SCALE = 2;
+const MAX_CANVAS_HEIGHT_PX = 16384;
+const PDF_JPEG_QUALITY = 0.92;
 
 function computeSafePageSlices(sec, secRect, fullPagePx) {
   const secHeightPx = Math.max(1, Math.ceil(sec.scrollHeight || secRect.height || fullPagePx));
@@ -21,16 +28,15 @@ function computeSafePageSlices(sec, secRect, fullPagePx) {
     }
   });
 
-  const bottomMarginPx = Math.round(fullPagePx * (44 / 792));
-  const contTopMarginPt = 40;
-  const contTopMarginPx = Math.round(fullPagePx * (contTopMarginPt / 792));
+  const bottomMarginPx = Math.round(fullPagePx * (PDF_BOTTOM_MARGIN_PT / LETTER_HEIGHT_PT));
+  const contTopMarginPx = Math.round(fullPagePx * (PDF_CONT_TOP_MARGIN_PT / LETTER_HEIGHT_PT));
 
   const slices = [];
   let curY = 0;
   let pageIndex = 0;
 
   while (curY < secHeightPx - 6) {
-    const topPadPt = pageIndex === 0 ? 0 : contTopMarginPt;
+    const topPadPt = pageIndex === 0 ? 0 : PDF_CONT_TOP_MARGIN_PT;
     const maxSlicePx =
       pageIndex === 0
         ? fullPagePx - bottomMarginPx
@@ -115,15 +121,7 @@ function collectSectionLinkRects(sec, secRect) {
   return linkRects;
 }
 
-async function generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock = false } = {}) {
-  if (typeof window.html2canvas === "undefined" || !window.jspdf || !window.jspdf.jsPDF) {
-    throw new Error("PDF libraries (html2canvas / jsPDF) are not loaded.");
-  }
-
-  const renderBytes = stripEmailHeaderBlock
-    ? await stripSchoolEmailHeaderBlockFromDocx(docxBytes)
-    : docxBytes;
-
+async function renderDocxToOffscreenDom(renderBytes) {
   const hostEl = document.createElement("div");
   hostEl.style.cssText =
     "position:fixed;left:-12000px;top:0;width:816px;background:#ffffff;color:#000000;z-index:-1;pointer-events:none;";
@@ -162,7 +160,117 @@ async function generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock = fal
     }
 
     await waitForImagesDecoded(bodyHost);
+    return { hostEl, styleHost, bodyHost, targetSections };
+  } catch (err) {
+    collectBlobUrlsFromContainers(bodyHost, styleHost).forEach((u) => {
+      try {
+        URL.revokeObjectURL(u);
+      } catch (_) {}
+    });
+    hostEl.remove();
+    throw err;
+  }
+}
 
+async function renderSectionToPdfPages(pdf, sec, isFirstPdfPage) {
+  const secRect = sec.getBoundingClientRect();
+  const secWidthPx = Math.max(1, Math.round(secRect.width || 816));
+  const secHeightPx = Math.max(1, Math.ceil(sec.scrollHeight || secRect.height || 1056));
+  const ptPerPx = LETTER_WIDTH_PT / secWidthPx;
+  const fullPagePx = Math.round(LETTER_HEIGHT_PT / ptPerPx);
+  const linkRects = collectSectionLinkRects(sec, secRect);
+  const slices = computeSafePageSlices(sec, secRect, fullPagePx);
+  const effectiveScale =
+    secHeightPx * PDF_RENDER_SCALE > MAX_CANVAS_HEIGHT_PX
+      ? Math.max(1, MAX_CANVAS_HEIGHT_PX / secHeightPx)
+      : PDF_RENDER_SCALE;
+
+  const fullCanvas = await window.html2canvas(sec, {
+    scale: effectiveScale,
+    backgroundColor: "#ffffff",
+    useCORS: true,
+    logging: false,
+    width: secWidthPx,
+    height: secHeightPx,
+    windowWidth: secWidthPx,
+  });
+  const sliceCanvas = document.createElement("canvas");
+  let nextIsFirst = isFirstPdfPage;
+
+  try {
+    for (const slice of slices) {
+      const sliceHeightPx = Math.max(1, slice.endY - slice.startY);
+      if (!nextIsFirst) {
+        pdf.addPage("letter", "portrait");
+      }
+      nextIsFirst = false;
+
+      sliceCanvas.width = Math.round(secWidthPx * effectiveScale);
+      sliceCanvas.height = Math.round(sliceHeightPx * effectiveScale);
+      const ctx = sliceCanvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+      ctx.drawImage(
+        fullCanvas,
+        0,
+        Math.round(slice.startY * effectiveScale),
+        sliceCanvas.width,
+        sliceCanvas.height,
+        0,
+        0,
+        sliceCanvas.width,
+        sliceCanvas.height
+      );
+
+      const imgDataUrl = sliceCanvas.toDataURL("image/jpeg", PDF_JPEG_QUALITY);
+      const sliceHeightPt = Math.min(LETTER_HEIGHT_PT - slice.topPadPt, sliceHeightPx * ptPerPx);
+      pdf.addImage(
+        imgDataUrl,
+        "JPEG",
+        0,
+        slice.topPadPt,
+        LETTER_WIDTH_PT,
+        sliceHeightPt,
+        undefined,
+        "FAST"
+      );
+
+      // Overlay clickable PDF hyperlink annotations for links on this page slice
+      for (const lk of linkRects) {
+        const midY = lk.yPx + lk.hPx / 2;
+        if (midY >= slice.startY && midY <= slice.endY) {
+          const xPt = lk.xPx * ptPerPx;
+          const yPt = slice.topPadPt + (lk.yPx - slice.startY) * ptPerPx;
+          const wPt = lk.wPx * ptPerPx;
+          const hPt = lk.hPx * ptPerPx;
+          pdf.link(xPt, yPt, wPt, hPt, { url: lk.url });
+        }
+      }
+    }
+  } finally {
+    sliceCanvas.width = 0;
+    sliceCanvas.height = 0;
+    fullCanvas.width = 0;
+    fullCanvas.height = 0;
+  }
+
+  return nextIsFirst;
+}
+
+async function generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock = false } = {}) {
+  if (typeof window.html2canvas === "undefined" || !window.jspdf || !window.jspdf.jsPDF) {
+    throw new Error("PDF libraries (html2canvas / jsPDF) are not loaded.");
+  }
+
+  const renderBytes = stripEmailHeaderBlock
+    ? await stripSchoolEmailHeaderBlockFromDocx(docxBytes)
+    : docxBytes;
+
+  const { hostEl, styleHost, bodyHost, targetSections } = await renderDocxToOffscreenDom(
+    renderBytes
+  );
+
+  try {
     const { jsPDF } = window.jspdf;
     const pdf = new jsPDF({
       orientation: "portrait",
@@ -172,76 +280,8 @@ async function generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock = fal
     });
 
     let isFirstPdfPage = true;
-    const renderScale = 2;
-
     for (const sec of targetSections) {
-      const secRect = sec.getBoundingClientRect();
-      const secWidthPx = Math.max(1, Math.round(secRect.width || 816));
-      const secHeightPx = Math.max(1, Math.ceil(sec.scrollHeight || secRect.height || 1056));
-      const ptPerPx = 612 / secWidthPx;
-      const fullPagePx = Math.round(792 / ptPerPx);
-      const linkRects = collectSectionLinkRects(sec, secRect);
-      const slices = computeSafePageSlices(sec, secRect, fullPagePx);
-      const effectiveScale =
-        secHeightPx * renderScale > 16384 ? Math.max(1, 16384 / secHeightPx) : renderScale;
-      const fullCanvas = await window.html2canvas(sec, {
-        scale: effectiveScale,
-        backgroundColor: "#ffffff",
-        useCORS: true,
-        logging: false,
-        width: secWidthPx,
-        height: secHeightPx,
-        windowWidth: secWidthPx,
-      });
-      const sliceCanvas = document.createElement("canvas");
-
-      try {
-        for (const slice of slices) {
-          const sliceHeightPx = Math.max(1, slice.endY - slice.startY);
-          if (!isFirstPdfPage) {
-            pdf.addPage("letter", "portrait");
-          }
-          isFirstPdfPage = false;
-
-          sliceCanvas.width = Math.round(secWidthPx * effectiveScale);
-          sliceCanvas.height = Math.round(sliceHeightPx * effectiveScale);
-          const ctx = sliceCanvas.getContext("2d");
-          ctx.fillStyle = "#ffffff";
-          ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
-          ctx.drawImage(
-            fullCanvas,
-            0,
-            Math.round(slice.startY * effectiveScale),
-            sliceCanvas.width,
-            sliceCanvas.height,
-            0,
-            0,
-            sliceCanvas.width,
-            sliceCanvas.height
-          );
-
-          const imgDataUrl = sliceCanvas.toDataURL("image/jpeg", 0.92);
-          const sliceHeightPt = Math.min(792 - slice.topPadPt, sliceHeightPx * ptPerPx);
-          pdf.addImage(imgDataUrl, "JPEG", 0, slice.topPadPt, 612, sliceHeightPt, undefined, "FAST");
-
-          // Overlay clickable PDF hyperlink annotations for links on this page slice
-          for (const lk of linkRects) {
-            const midY = lk.yPx + lk.hPx / 2;
-            if (midY >= slice.startY && midY <= slice.endY) {
-              const xPt = lk.xPx * ptPerPx;
-              const yPt = slice.topPadPt + (lk.yPx - slice.startY) * ptPerPx;
-              const wPt = lk.wPx * ptPerPx;
-              const hPt = lk.hPx * ptPerPx;
-              pdf.link(xPt, yPt, wPt, hPt, { url: lk.url });
-            }
-          }
-        }
-      } finally {
-        sliceCanvas.width = 0;
-        sliceCanvas.height = 0;
-        fullCanvas.width = 0;
-        fullCanvas.height = 0;
-      }
+      isFirstPdfPage = await renderSectionToPdfPages(pdf, sec, isFirstPdfPage);
     }
 
     return new Uint8Array(pdf.output("arraybuffer"));
