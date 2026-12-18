@@ -9,6 +9,9 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
   clearGeneratedOutputs();
   state.excelColumns = orderedHeaders;
   state.excelDateColumns = detectedDateCols;
+  if (state.outlookQueue && state.outlookQueue.userOverrides) {
+    state.outlookQueue.userOverrides.clear();
+  }
 
   // Filter out empty / blank School Name rows and snapshot original values for reset
   const validSchools = normalizedRows
@@ -41,6 +44,9 @@ function parseExcelBuffer(buffer, fileName, { syncStudio = true } = {}) {
   if (syncStudio) {
     syncLiveStudioControls({ reloadEditor: true, triggerRender: true });
     updateGenerateButtonState();
+    if (typeof rebuildOutlookQueue === "function") {
+      rebuildOutlookQueue();
+    }
   }
 }
 
@@ -141,6 +147,9 @@ async function ingestFilesList(fileEntries, forcedCategory = null) {
   renderTemplateChecklists();
   syncLiveStudioControls({ reloadEditor: reloadedExcel, triggerRender: true });
   updateGenerateButtonState();
+  if (typeof rebuildOutlookQueue === "function") {
+    rebuildOutlookQueue();
+  }
 }
 
 async function ingestZipArchive(zipFile, { syncStudio = true } = {}) {
@@ -180,6 +189,9 @@ async function ingestZipArchive(zipFile, { syncStudio = true } = {}) {
     renderTemplateChecklists();
     syncLiveStudioControls({ reloadEditor: reloadedExcel, triggerRender: true });
     updateGenerateButtonState();
+    if (typeof rebuildOutlookQueue === "function") {
+      rebuildOutlookQueue();
+    }
   }
 }
 
@@ -634,6 +646,9 @@ function initApp() {
     renderTemplateChecklists();
     syncLiveStudioControls({ reloadEditor: false, triggerRender: false });
     updateGenerateButtonState();
+    if (typeof rebuildOutlookQueue === "function") {
+      rebuildOutlookQueue({ resetOverrides: true });
+    }
   });
 
   // Drag-and-drop zones
@@ -674,6 +689,9 @@ function initApp() {
     });
     clearGeneratedOutputs();
     syncSelectedSchoolsCount();
+    if (typeof scheduleOutlookQueueRebuild === "function") {
+      scheduleOutlookQueueRebuild(60);
+    }
   });
 
   document.getElementById("schoolsTableBody").addEventListener("change", (e) => {
@@ -683,6 +701,9 @@ function initApp() {
         state.schools[idx]._selected = e.target.checked;
         clearGeneratedOutputs();
         syncSelectedSchoolsCount();
+        if (typeof scheduleOutlookQueueRebuild === "function") {
+          scheduleOutlookQueueRebuild(60);
+        }
       }
     }
   });
@@ -821,6 +842,10 @@ function initApp() {
       }
     }
   });
+
+  if (typeof wireOutlookQueueEvents === "function") {
+    wireOutlookQueueEvents();
+  }
 }
 
 document.addEventListener("DOMContentLoaded", initApp);

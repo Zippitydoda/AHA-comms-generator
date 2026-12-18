@@ -167,74 +167,6 @@
         </div>
       </section>
 
-      <!-- Step 3: Preview Schools & Generate -->
-      <section class="card preview-section" id="previewSection">
-        <div class="section-top">
-          <div>
-            <div class="card-header">
-              <span class="step-badge">Step 3</span>
-              <h3>Review Schools &amp; Generate</h3>
-            </div>
-            <p class="card-desc">Verify schedules, click <strong>Live Preview</strong> on any row to inspect or edit merged fields in real time, then generate all selected packages.</p>
-          </div>
-
-          <div class="generate-controls">
-            <div class="format-segmented" id="outputFormatGroup" role="group" aria-label="Export file format">
-              <button type="button" class="format-pill active" data-format="docx">Word (.docx)</button>
-              <button type="button" class="format-pill" data-format="pdf">PDF (.pdf)</button>
-              <button type="button" class="format-pill" data-format="both">Both (.docx + .pdf)</button>
-            </div>
-            <button type="button" id="generateBtn" class="btn btn-primary btn-lg" disabled>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-              </svg>
-              <span id="generateBtnLabel">Generate Documents</span>
-            </button>
-          </div>
-        </div>
-
-        <div id="emptyPreviewState" class="empty-state">
-          <p>Upload <strong>Comms Merge.xlsx</strong> above to preview schools and event schedules.</p>
-        </div>
-
-        <div id="schoolsTableWrap" class="table-wrap hidden">
-          <div class="table-toolbar">
-            <label class="checkbox-label">
-              <input type="checkbox" id="selectAllSchools" checked />
-              <span>Select all schools (<span id="selectedSchoolsCount">0</span>)</span>
-            </label>
-            <span class="toolbar-tip">Tip: Click any template chip above or <strong>Live Preview</strong> below to inspect the merged Word doc.</span>
-          </div>
-          <div class="table-scroll">
-            <table class="schools-table">
-              <thead>
-                <tr>
-                  <th class="col-check"></th>
-                  <th>School Name</th>
-                  <th>Contacts</th>
-                  <th>Email Schedule (<code>Mth00</code>)</th>
-                  <th>Teacher Blurb Dates</th>
-                  <th>Due Date</th>
-                  <th>Incentives &amp; Links</th>
-                  <th>Preview</th>
-                </tr>
-              </thead>
-              <tbody id="schoolsTableBody"></tbody>
-            </table>
-          </div>
-        </div>
-
-        <div id="progressBarWrap" class="progress-wrap hidden" aria-live="polite">
-          <div class="progress-info">
-            <span id="progressText">Generating documents...</span>
-            <span id="progressCount">0%</span>
-          </div>
-          <div class="progress-track">
-            <div id="progressFill" class="progress-fill"></div>
-          </div>
-        </div>
-      </section>
-
       <!-- Live Real-Time Document Preview & Inline Field Studio -->
       <section class="card live-studio-section" id="liveStudioSection">
         <div class="section-top studio-header-row">
@@ -350,6 +282,16 @@
                     <input type="text" data-col="Volunteer Name" placeholder="Volunteer Name" />
                   </label>
                 </div>
+                <div class="editor-row-2">
+                  <label class="editor-field">
+                    <span>Comms Email <code>{{CommsEmail}}</code></span>
+                    <input type="email" data-col="Comms Email" placeholder="secretary@school.edu" />
+                  </label>
+                  <label class="editor-field">
+                    <span>Volunteer Email <code>{{VolunteerEmail}}</code></span>
+                    <input type="email" data-col="Volunteer Email" placeholder="volunteer@school.edu" />
+                  </label>
+                </div>
               </div>
 
               <div class="field-group">
@@ -434,6 +376,74 @@
         </div>
       </section>
 
+      <!-- Step 3: Preview Schools & Generate -->
+      <section class="card preview-section" id="previewSection">
+        <div class="section-top">
+          <div>
+            <div class="card-header">
+              <span class="step-badge">Step 3</span>
+              <h3>Review Schools &amp; Generate</h3>
+            </div>
+            <p class="card-desc">Verify schedules, click <strong>Live Preview</strong> on any row to inspect or edit merged fields in real time, then generate all selected packages.</p>
+          </div>
+
+          <div class="generate-controls">
+            <div class="format-segmented" id="outputFormatGroup" role="group" aria-label="Export file format">
+              <button type="button" class="format-pill active" data-format="docx">Word (.docx)</button>
+              <button type="button" class="format-pill" data-format="pdf">PDF (.pdf)</button>
+              <button type="button" class="format-pill" data-format="both">Both (.docx + .pdf)</button>
+            </div>
+            <button type="button" id="generateBtn" class="btn btn-primary btn-lg" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+              </svg>
+              <span id="generateBtnLabel">Generate Documents</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="emptyPreviewState" class="empty-state">
+          <p>Upload <strong>Comms Merge.xlsx</strong> above to preview schools and event schedules.</p>
+        </div>
+
+        <div id="schoolsTableWrap" class="table-wrap hidden">
+          <div class="table-toolbar">
+            <label class="checkbox-label">
+              <input type="checkbox" id="selectAllSchools" checked />
+              <span>Select all schools (<span id="selectedSchoolsCount">0</span>)</span>
+            </label>
+            <span class="toolbar-tip">Tip: Click any template chip above or <strong>Live Preview</strong> below to inspect the merged Word doc.</span>
+          </div>
+          <div class="table-scroll">
+            <table class="schools-table">
+              <thead>
+                <tr>
+                  <th class="col-check"></th>
+                  <th>School Name</th>
+                  <th>Contacts</th>
+                  <th>Email Schedule (<code>Mth00</code>)</th>
+                  <th>Teacher Blurb Dates</th>
+                  <th>Due Date</th>
+                  <th>Incentives &amp; Links</th>
+                  <th>Preview</th>
+                </tr>
+              </thead>
+              <tbody id="schoolsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div id="progressBarWrap" class="progress-wrap hidden" aria-live="polite">
+          <div class="progress-info">
+            <span id="progressText">Generating documents...</span>
+            <span id="progressCount">0%</span>
+          </div>
+          <div class="progress-track">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+        </div>
+      </section>
+
       <!-- Step 4: Output Downloads -->
       <section class="card output-section hidden" id="outputSection">
         <div class="section-top">
@@ -466,7 +476,109 @@
         <div id="folderSaveBanner" class="status-box status-ok hidden"></div>
         <div id="outputSchoolsList" class="output-schools-list"></div>
       </section>
+
+      <!-- Step 4B: Outlook Draft & Delay-Send Queue -->
+      <section class="card outlook-queue-section" id="outlookQueueSection">
+        <div class="section-top">
+          <div>
+            <div class="card-header">
+              <span class="step-badge outlook-badge">Step 4B</span>
+              <h3>Outlook Draft &amp; Delay-Send Queue (Power Automate)</h3>
+            </div>
+            <p class="card-desc">
+              Review merged Outlook emails, recipient addresses, and Exchange Online delay-send dates. Save directly to your synced OneDrive <code>KHC-Outlook-Queue/Queue</code> folder (zero Entra ID / IT approval needed — see <a href="docs/POWER_AUTOMATE_SETUP.md" target="_blank" rel="noopener noreferrer">docs/POWER_AUTOMATE_SETUP.md</a>), or export <code>.eml</code> drafts offline.
+            </p>
+          </div>
+
+          <div class="outlook-export-actions">
+            <button type="button" id="saveQueueOneDriveBtn" class="btn btn-primary btn-sm hidden" title="Write Queue/*.json files directly into your local OneDrive KHC-Outlook-Queue folder" disabled>
+              Save Queue to OneDrive Folder
+            </button>
+            <button type="button" id="downloadQueueZipBtn" class="btn btn-secondary btn-sm" disabled>
+              Download Power Automate Queue (.zip)
+            </button>
+            <button type="button" id="downloadEmlZipBtn" class="btn btn-ghost btn-sm" disabled>
+              Export .eml Drafts (.zip)
+            </button>
+          </div>
+        </div>
+
+        <div class="outlook-controls-bar">
+          <div class="format-segmented" id="outlookModeGroup" role="group" aria-label="Outlook delivery mode">
+            <button type="button" class="format-pill active" data-mode="draft">Drafts Only (Review in Outlook first)</button>
+            <button type="button" class="format-pill" data-mode="schedule">Auto-Schedule Send (Delay-send on Excel dates)</button>
+          </div>
+
+          <div class="outlook-batch-controls">
+            <label class="outlook-time-label">
+              <span>Default Send Time</span>
+              <input type="time" id="outlookDefaultTimeInput" value="08:00" />
+              <span id="outlookTimezoneBadge" class="tz-pill">Local</span>
+            </label>
+            <label class="checkbox-label">
+              <input type="checkbox" id="outlookCcVolunteerCheck" />
+              <span>CC Volunteer Email</span>
+            </label>
+            <button type="button" id="refreshOutlookQueueBtn" class="btn btn-ghost btn-sm">Refresh Queue</button>
+          </div>
+        </div>
+
+        <div id="outlookTemplateChipsWrap" class="outlook-template-chips-wrap hidden">
+          <div class="outlook-chips-header">
+            <span class="path-label">Templates Included in Queue:</span>
+            <div class="outlook-chips-actions">
+              <button type="button" id="outlookSelectSecTemplatesBtn" class="link-btn">Select Secretary</button>
+              <button type="button" id="outlookSelectAllTemplatesBtn" class="link-btn">Select All</button>
+            </div>
+          </div>
+          <div id="outlookTemplateChipsList" class="outlook-template-chips"></div>
+        </div>
+
+        <div id="outlookQueueStatus" class="status-box hidden" aria-live="polite"></div>
+
+        <div id="outlookQueueEmptyState" class="empty-state">
+          <p>Load your KHC spreadsheet and Word templates above to populate the Outlook email queue.</p>
+        </div>
+
+        <div id="outlookQueueTableWrap" class="table-wrap hidden">
+          <div class="table-toolbar">
+            <label class="checkbox-label">
+              <input type="checkbox" id="selectAllOutlookItems" checked />
+              <span>Select all emails</span>
+            </label>
+            <span id="outlookQueueSummary" class="toolbar-tip"></span>
+          </div>
+          <div class="table-scroll">
+            <table class="schools-table outlook-queue-table">
+              <thead>
+                <tr>
+                  <th class="col-check"></th>
+                  <th>School &amp; Template</th>
+                  <th>Recipients (To / CC)</th>
+                  <th>Subject</th>
+                  <th>Schedule Date &amp; Time</th>
+                  <th>Status &amp; Safeguards</th>
+                  <th>Preview</th>
+                </tr>
+              </thead>
+              <tbody id="outlookQueueTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
     </main>
+  </div>
+
+  <!-- Email HTML Preview Modal -->
+  <div id="emailPreviewModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="emailPreviewModalTitle">
+    <div class="email-preview-modal">
+      <div class="modal-header">
+        <h3 id="emailPreviewModalTitle">Outlook Email Preview</h3>
+        <button type="button" id="closeEmailPreviewModalBtn" class="btn btn-ghost btn-sm" aria-label="Close preview">✕ Close</button>
+      </div>
+      <div id="emailPreviewMeta" class="email-preview-meta"></div>
+      <div id="emailPreviewBodyHost" class="email-preview-body-host"></div>
+    </div>
   </div>
 
   <!-- Bundled client-side Excel, ZIP, DOCX Preview & PDF libraries (offline-ready) -->
@@ -478,9 +590,11 @@
   <script src="js/formatting.js"></script>
   <script src="js/excel-parser.js"></script>
   <script src="js/docx-merge.js"></script>
+  <script src="js/docx-to-email.js"></script>
   <script src="js/pdf-export.js"></script>
   <script src="js/state.js"></script>
   <script src="js/studio-ui.js"></script>
+  <script src="js/outlook-queue.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

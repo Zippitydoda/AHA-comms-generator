@@ -21,6 +21,9 @@ Upload a master **Comms Merge (`.xlsx`)** spreadsheet alongside **Word (`.docx`)
   - Inline overrides carry directly into batch generation (with a one-click **Reset School** option to revert to the original Excel values).
 - **Formatting-Safe `.docx` Merge Engine:** Edits OpenXML (`word/document.xml`, headers, footers, and content controls) directly—resolving placeholders case-insensitively even when Word splits `{{Tags}}` across multiple XML text runs—while preserving character formatting and line breaks.
 - **Automatic Hyperlink Replacement:** Rewrites placeholder hyperlink targets inside Word relationship files (`word/_rels/*.rels`) so clickable links point directly to each school's KHC Friendly URL and Google Drive folder.
+- **Outlook Drafting & Exchange Online Delay-Send Queue (Step 4B):**
+  - Converts merged `.docx` templates into Outlook-safe HTML (`cid:` inline flyer images, merged clickable links, bullet lists, and tables) via `js/docx-to-email.js` and lets you edit recipients (`To` / `CC`), `Subject`, send date, and local send time per school/email before exporting.
+  - Supports **Drafts Only** (review/edit in New Outlook first, then schedule via Flow 2), **Auto-Schedule Send** (Exchange Online server-side `SystemTime 0x3FEF`), OneDrive folder export, Power Automate `.zip` export, and offline `.eml` drafts (`X-Unsent: 1`). See [docs/POWER_AUTOMATE_SETUP.md](docs/POWER_AUTOMATE_SETUP.md) for the zero-Entra-ID Power Automate setup.
 - **Flexible Export Options (`.docx`, `.pdf`, or Both):**
   - Choose **Word (`.docx`)**, **PDF (`.pdf`)**, or **Both (`.docx` + `.pdf`)** for batch generation—preserving Word layout, embedded images/fonts, smart multi-page breaks, and clickable hyperlinks in every PDF.
   - Download a single merged `.docx` or `.pdf` straight from the Live Preview toolbar.
@@ -116,11 +119,12 @@ Every `{{Placeholder}}` in a Word template is matched dynamically and case-insen
 
 ## Project Structure
 
-- `index.html` — Single-page layout with upload dropzones, template group toggles, schools table, and Live Preview Studio.
-- `js/` — Modular zero-build classic `<script>` pipeline loaded strictly one-way (`formatting.js` → `excel-parser.js` → `docx-merge.js` → `pdf-export.js` → `state.js` → `studio-ui.js` → `app.js`).
-- `styles.css` — Responsive UI styling, split-pane studio editor, and system font stack (zero external network requests).
+- `index.html` — Single-page layout with upload dropzones, template group toggles, schools table, Live Preview Studio, and Step 4B Outlook Queue / Preview Modal.
+- `js/` — Modular zero-build classic `<script>` pipeline loaded strictly one-way (`formatting.js` → `excel-parser.js` → `docx-merge.js` → `docx-to-email.js` → `pdf-export.js` → `state.js` → `studio-ui.js` → `outlook-queue.js` → `app.js`).
+- `docs/POWER_AUTOMATE_SETUP.md` — Step-by-step setup guide and Graph JSON schemas for Standard-license Power Automate flows + New Outlook Delay Send.
+- `styles.css` — Responsive UI styling, split-pane studio editor, Outlook queue table, and system font stack (zero external network requests).
 - `vendor/` — Locally bundled `xlsx.full.min.js` (v0.18.5), `jszip.min.js` (v3.10.1), `docx-preview.min.js` (v0.3.3), `html2canvas.min.js` (v1.4.1), and `jspdf.umd.min.js` (v2.5.2) for full offline execution.
-- `tests/` — Automated zero-dependency Node test suite comparing input `.docx` templates directly against generated `.docx` outputs.
+- `tests/` — Automated zero-dependency Node test suites (`template-to-output.test.js` and `outlook-email.test.js`).
 - `LICENSE` — Apache License 2.0.
 
 ---

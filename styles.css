@@ -1386,3 +1386,321 @@ code {
   min-height: 520px;
   overflow: auto;
 }
+
+.contact-email {
+  display: inline-block;
+  color: var(--word);
+  font-size: 0.72rem;
+  word-break: break-all;
+}
+
+/* Step 4B: Outlook Queue */
+.outlook-badge {
+  background: #e0f2fe;
+  color: #0369a1;
+  border-color: #bae6fd;
+}
+
+.outlook-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+}
+
+.outlook-controls-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+  padding: 0.75rem 0.9rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: 0.75rem;
+}
+
+.outlook-batch-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.outlook-time-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.outlook-time-label input[type="time"] {
+  font-family: inherit;
+  font-size: 0.8rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.25rem 0.45rem;
+  background: #ffffff;
+  color: var(--text);
+}
+
+.tz-pill {
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.14rem 0.45rem;
+  border-radius: 999px;
+  background: #f3f1ef;
+  color: var(--text-soft);
+  border: 1px solid var(--border);
+}
+
+.outlook-template-chips-wrap {
+  padding: 0.65rem 0.9rem;
+  background: #fdfcfb;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  margin-bottom: 0.75rem;
+}
+
+.outlook-chips-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  font-size: 0.8rem;
+}
+
+.outlook-chips-actions {
+  display: inline-flex;
+  gap: 0.75rem;
+}
+
+.outlook-template-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.outlook-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.24rem 0.55rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: #ffffff;
+  font-size: 0.76rem;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+}
+
+.outlook-chip.is-checked {
+  background: #eff6ff;
+  border-color: #93c5fd;
+  color: #1e3a8a;
+}
+
+.chip-cat {
+  font-size: 0.64rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  padding: 0.08rem 0.3rem;
+  border-radius: 4px;
+  background: #f3f4f6;
+  color: var(--text-muted);
+}
+
+.chip-cat-secretary {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.chip-cat-school {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.outlook-queue-table td {
+  vertical-align: top;
+}
+
+.outlook-queue-table tr.is-invalid-row {
+  background: #fef2f2;
+}
+
+.outlook-queue-table tr.is-sent-row {
+  opacity: 0.78;
+}
+
+.queue-school-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+  min-width: 155px;
+}
+
+.queue-role-hint {
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--text-soft);
+}
+
+.queue-inputs-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.32rem;
+}
+
+.queue-inline-label {
+  display: flex;
+  align-items: center;
+  gap: 0.32rem;
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-soft);
+}
+
+.queue-inline-label span {
+  width: 20px;
+  flex-shrink: 0;
+}
+
+.queue-input {
+  width: 100%;
+  min-width: 165px;
+  font-family: inherit;
+  font-size: 0.78rem;
+  color: var(--text);
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  padding: 0.3rem 0.48rem;
+  outline: none;
+}
+
+.queue-input:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px rgba(200, 16, 46, 0.12);
+}
+
+.queue-date-row {
+  display: flex;
+  gap: 0.3rem;
+}
+
+.queue-date-input {
+  min-width: 128px;
+}
+
+.queue-time-input {
+  min-width: 96px;
+  width: auto;
+}
+
+.outlook-status-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.28rem;
+  align-items: flex-start;
+  min-width: 140px;
+}
+
+.queue-pill {
+  display: inline-block;
+  font-size: 0.69rem;
+  font-weight: 700;
+  padding: 0.14rem 0.44rem;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.queue-pill-ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+  border-color: var(--ok-border);
+}
+
+.queue-pill-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+  border-color: var(--warn-border);
+}
+
+.queue-pill-err {
+  background: var(--err-bg);
+  color: var(--err);
+  border-color: var(--err-border);
+}
+
+.queue-pill-sent {
+  background: #f3e8ff;
+  color: #6b21a8;
+  border-color: #d8b4fe;
+}
+
+.queue-pill-info {
+  background: var(--word-soft);
+  color: var(--word);
+  border-color: #bfdbfe;
+}
+
+/* Email Preview Modal */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(28, 25, 23, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+}
+
+.email-preview-modal {
+  width: min(820px, 100%);
+  max-height: 90vh;
+  background: #ffffff;
+  border-radius: var(--radius-lg);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.24);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.9rem 1.15rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.modal-header h3 {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.email-preview-meta {
+  padding: 0.75rem 1.15rem;
+  background: #faf8f7;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.email-preview-body-host {
+  padding: 1rem 1.15rem;
+  background: #ebe7e4;
+  overflow-y: auto;
+  flex: 1;
+}

@@ -111,7 +111,9 @@ function renderTemplateChecklists() {
 function buildSchoolRowHtml(row, idx) {
   const schoolName = cleanStr(row["School Name"]);
   const volunteer = cleanStr(row["Volunteer Name"]);
+  const volunteerEmail = cleanStr(row["Volunteer Email"]);
   const comms = cleanStr(row["Comms Name"]);
+  const commsEmail = cleanStr(row["Comms Email"]);
   const bullets = formatIncentives(row["Incentives"]);
   const bulletCount = bullets ? bullets.split("\n").length : 0;
   const friendlyUrl = normalizeHttpUrl(row["Friendly URL"]);
@@ -132,8 +134,8 @@ function buildSchoolRowHtml(row, idx) {
       </td>
       <td>
         <div class="mini-meta">
-          <div><strong>Volunteer:</strong> ${escapeHtml(volunteer || "—")}</div>
-          <div><strong>Comms:</strong> ${escapeHtml(comms || "—")}</div>
+          <div><strong>Volunteer:</strong> ${escapeHtml(volunteer || "—")}${volunteerEmail ? ` <span class="contact-email">${escapeHtml(volunteerEmail)}</span>` : ""}</div>
+          <div><strong>Comms:</strong> ${escapeHtml(comms || "—")}${commsEmail ? ` <span class="contact-email">${escapeHtml(commsEmail)}</span>` : ""}</div>
         </div>
       </td>
       <td>
@@ -902,6 +904,9 @@ function handleInlineEditorInput(inputEl) {
   updateActiveSchoolDropdownLabel(state.preview.schoolIdx);
   updateStudioPathBar();
   scheduleLivePreviewRender(130);
+  if (typeof scheduleOutlookQueueRebuild === "function") {
+    scheduleOutlookQueueRebuild();
+  }
 }
 
 function resetActiveSchoolOverrides() {
@@ -919,6 +924,9 @@ function resetActiveSchoolOverrides() {
   updateActiveSchoolDropdownLabel(state.preview.schoolIdx);
   updateStudioPathBar();
   renderLivePreviewNow();
+  if (typeof scheduleOutlookQueueRebuild === "function") {
+    scheduleOutlookQueueRebuild();
+  }
 }
 
 function openStudioForSchoolAndTemplate(schoolIdx, templateId = null) {

@@ -16,7 +16,9 @@ const CORE_DATE_COLUMNS = new Set([
 const CORE_EDITOR_COLUMNS = new Set([
   "School Name",
   "Comms Name",
+  "Comms Email",
   "Volunteer Name",
+  "Volunteer Email",
   "Incentives",
   "Save the Date",
   "Kickoff Date",
@@ -62,6 +64,9 @@ const COMMS_HEADER_TO_CANONICAL = {
   incentives: "Incentives",
   datesavethedate: "Save the Date",
   datestaff: "Staff Email Date",
+  datecommsplan: "Date: Comms Plan",
+  dateahaledkickoffreminder: "Date: AHA Led Kickoff Reminder",
+  dateschoolledkickoffreminder: "Date: School Led Kickoff Reminder",
   teacherstd: "Save the Date Teacher Date",
   datemidevent: "Mid Event",
   teachermidevent: "Mid Event Teacher Date",
@@ -253,6 +258,76 @@ function normalizeMergeKey(name) {
     .replace(/^\{\{|\}\}$/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
+}
+
+function isValidEmailAddress(addr) {
+  const s = cleanStr(addr);
+  return Boolean(s && /^[^\s@<>,"';]+@(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(s));
+}
+
+function parseEmailAddressList(raw) {
+  const text = cleanStr(raw);
+  if (!text) return { valid: [], invalid: [] };
+  const valid = [];
+  const invalid = [];
+  const seenLower = new Set();
+
+  for (const part of text.split(/[;,]+/)) {
+    let token = part.trim();
+    if (!token) continue;
+    const angleMatch = token.match(/<([^<>]+)>/);
+    if (angleMatch) {
+      token = angleMatch[1].trim();
+    }
+    if (isValidEmailAddress(token)) {
+      const lower = token.toLowerCase();
+      if (!seenLower.has(lower)) {
+        seenLower.add(lower);
+        valid.push(token);
+      }
+    } else {
+      invalid.push(part.trim());
+    }
+  }
+  return { valid, invalid };
+}
+
+function getLocalTimeZoneName() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local";
+  } catch (_) {
+    return "Local";
+  }
+}
+
+function buildUtcIsoFromLocalDateAndTime(isoDate, timeHHMM = "08:00", nowMs = Date.now()) {
+  const normTime = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(String(timeHHMM || "").trim())
+    ? String(timeHHMM).trim()
+    : "08:00";
+  const normDate = toIsoDateInputValue(isoDate);
+  if (!normDate) {
+    return {
+      utcIso: null,
+      localLabel: "",
+      isPast: false,
+      isoDate: "",
+      timeHHMM: normTime,
+    };
+  }
+
+  const [y, m, d] = normDate.split("-").map(Number);
+  const [hh, mm] = normTime.split(":").map(Number);
+  const localDt = new Date(y, m - 1, d, hh, mm, 0, 0);
+  const utcIso = localDt.toISOString().replace(/\.\d{3}Z$/, "Z");
+  const tzName = getLocalTimeZoneName();
+
+  return {
+    utcIso,
+    localLabel: `${normDate} ${normTime} (${tzName})`,
+    isPast: localDt.getTime() <= nowMs,
+    isoDate: normDate,
+    timeHHMM: normTime,
+  };
 }
 
 function isDateColumn(colName, val, excelDateColumns = null) {
