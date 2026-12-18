@@ -264,32 +264,8 @@ function clearGeneratedOutputs() {
   if (outputList) outputList.innerHTML = "";
 }
 
-function showUploadError(message, targetId = "excelStatus") {
-  const statusEl = document.getElementById(targetId);
-  if (!statusEl) return;
-  statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-info");
-  statusEl.classList.add("status-err");
-  statusEl.textContent = message;
-}
-
-function showUploadInfo(message, targetId = "excelStatus") {
-  const statusEl = document.getElementById(targetId);
-  if (!statusEl) return;
-  statusEl.classList.remove("hidden", "status-ok", "status-warn", "status-err");
-  statusEl.classList.add("status-info");
-  statusEl.textContent = message;
-}
-
-function clearUploadStatus(targetId) {
-  const statusEl = document.getElementById(targetId);
-  if (!statusEl) return;
-  statusEl.classList.add("hidden");
-  statusEl.classList.remove("status-ok", "status-warn", "status-err", "status-info");
-  statusEl.textContent = "";
-}
-
 function syncDefaultActionButtons() {
-  const manifest = typeof getDefaultManifest === "function" ? getDefaultManifest() : null;
+  const manifest = getDefaultManifest();
   const templatesBtn = document.getElementById("loadDefaultTemplatesBtn");
 
   if (templatesBtn) {
@@ -925,8 +901,8 @@ function handleInlineEditorInput(inputEl) {
   updateActiveSchoolDropdownLabel(state.preview.schoolIdx);
   updateStudioPathBar();
   scheduleLivePreviewRender(130);
-  if (typeof scheduleOutlookQueueRebuild === "function") {
-    scheduleOutlookQueueRebuild();
+  if (typeof state.hooks.onSchoolMutated === "function") {
+    state.hooks.onSchoolMutated();
   }
 }
 
@@ -945,8 +921,8 @@ function resetActiveSchoolOverrides() {
   updateActiveSchoolDropdownLabel(state.preview.schoolIdx);
   updateStudioPathBar();
   renderLivePreviewNow();
-  if (typeof scheduleOutlookQueueRebuild === "function") {
-    scheduleOutlookQueueRebuild();
+  if (typeof state.hooks.onSchoolMutated === "function") {
+    state.hooks.onSchoolMutated();
   }
 }
 

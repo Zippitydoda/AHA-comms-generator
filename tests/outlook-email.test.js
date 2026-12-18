@@ -9,83 +9,12 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 
-const { DOMParser, XMLSerializer } = require("./xml-dom-shim.js");
-
-const ROOT_DIR = path.resolve(__dirname, "..");
+const { ROOT_DIR, loadStudioContext } = require("./test-harness.js");
 const BUNDLE_DIR = path.join(ROOT_DIR, "KHC Communication - Templates");
 
 function loadEmailAppContext() {
-  const XLSX = require(path.join(ROOT_DIR, "vendor/xlsx.full.min.js"));
-  const JSZip = require(path.join(ROOT_DIR, "vendor/jszip.min.js"));
-
-  const mockElement = {
-    addEventListener: () => {},
-    classList: { add: () => {}, remove: () => {}, toggle: () => {} },
-    querySelectorAll: () => [],
-    querySelector: () => null,
-    replaceChildren: () => {},
-    setAttribute: () => {},
-    getAttribute: () => "",
-    closest: () => mockElement,
-    style: {},
-    innerHTML: "",
-    textContent: "",
-    value: "",
-    checked: false,
-    disabled: false,
-  };
-
-  const sandbox = {
-    XLSX,
-    JSZip,
-    DOMParser,
-    XMLSerializer,
-    URL: { createObjectURL: () => "blob:test", revokeObjectURL: () => {} },
-    Blob,
-    Uint8Array,
-    Set,
-    Map,
-    Date,
-    Math,
-    Number,
-    String,
-    Object,
-    Array,
-    RegExp,
-    Promise,
-    console,
-    Intl,
-    TextEncoder,
-    encodeURIComponent,
-    setTimeout,
-    clearTimeout,
-    window: { XLSX, JSZip },
-    document: {
-      addEventListener: () => {},
-      getElementById: () => mockElement,
-      querySelector: () => mockElement,
-      querySelectorAll: () => [],
-      createElement: () => mockElement,
-    },
-  };
-
-  const modules = [
-    "js/formatting.js",
-    "js/excel-parser.js",
-    "js/docx-merge.js",
-    "js/docx-to-email.js",
-    "js/state.js",
-    "js/studio-ui.js",
-    "js/outlook-queue.js",
-    "js/app.js",
-  ];
-  const combined = modules
-    .map((relPath) => fs.readFileSync(path.join(ROOT_DIR, relPath), "utf8"))
-    .join("\n;\n");
-  vm.runInNewContext(`${combined}\n;this.state = state;`, sandbox);
-  return { app: sandbox, XLSX, JSZip };
+  return loadStudioContext();
 }
 
 function collectAllDocxFiles(baseDir) {

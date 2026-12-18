@@ -120,10 +120,9 @@ async function generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock = fal
     throw new Error("PDF libraries (html2canvas / jsPDF) are not loaded.");
   }
 
-  const renderBytes =
-    stripEmailHeaderBlock && typeof stripSchoolEmailHeaderBlockFromDocx === "function"
-      ? await stripSchoolEmailHeaderBlockFromDocx(docxBytes)
-      : docxBytes;
+  const renderBytes = stripEmailHeaderBlock
+    ? await stripSchoolEmailHeaderBlockFromDocx(docxBytes)
+    : docxBytes;
 
   const hostEl = document.createElement("div");
   hostEl.style.cssText =

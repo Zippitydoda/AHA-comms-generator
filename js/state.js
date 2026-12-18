@@ -54,8 +54,8 @@ const EXPECTED_SCHOOL_TEMPLATES = [
 const EXPECTED_SECRETARY_TEMPLATES = [
   {
     name: "1 TEMPLATE - FY27 Communication Plan.docx",
-    dateCol: null,
-    fallbackDateCol: "Date: Comms Plan",
+    dateCol: "Date: Comms Plan",
+    fallbackDateCol: null,
     sentCols: ["Plan Sent", "Email #1: Comms Plan"],
     defaultRecipientRole: "comms",
     fyPattern: /^1\s+TEMPLATE\s*-\s*FY\d{2}\s+Communication Plan\.docx$/i,
@@ -109,20 +109,20 @@ const EXPECTED_SECRETARY_TEMPLATES = [
     fyPattern: /^6\s+TEMPLATE\s*-\s*FY\d{2}\s+Mid Event\.docx$/i,
   },
   {
-    name: "7 TEMPLATE - FY27 Final Social Media Reminder.docx",
-    dateCol: "Final Social Media",
-    fallbackDateCol: null,
-    sentCols: ["Final Social Media Sent", "Email #8: Thanks & Social"],
-    defaultRecipientRole: "comms",
-    fyPattern: /^\d+\s+TEMPLATE\s*-\s*FY\d{2}\s+Final Social Media Reminder\.docx$/i,
-  },
-  {
-    name: "8 TEMPLATE - FY27 Last Chance.docx",
+    name: "7 TEMPLATE - FY27 Last Chance.docx",
     dateCol: "Last Chance",
     fallbackDateCol: null,
     sentCols: ["Last Chance Sent", "Email #7: Last Chance"],
     defaultRecipientRole: "comms",
     fyPattern: /^\d+\s+TEMPLATE\s*-\s*FY\d{2}\s+Last Chance\.docx$/i,
+  },
+  {
+    name: "8 TEMPLATE - FY27 Final Social Media Reminder.docx",
+    dateCol: "Final Social Media",
+    fallbackDateCol: null,
+    sentCols: ["Final Social Media Sent", "Email #8: Thanks & Social"],
+    defaultRecipientRole: "comms",
+    fyPattern: /^\d+\s+TEMPLATE\s*-\s*FY\d{2}\s+Final Social Media Reminder\.docx$/i,
   },
 ];
 
@@ -186,6 +186,9 @@ const state = {
     templatesAreDefault: false,
     loadingTemplates: false,
   },
+  hooks: {
+    onSchoolMutated: null,
+  },
 };
 
 function findExpectedDef(list, fileName) {
@@ -218,131 +221,110 @@ function matchTemplatesAgainstExpected(loadedItems, expectedDefs) {
   return { slots, unmatchedLoaded };
 }
 
-function inferDateColumnForTemplate(fileName) {
-  const schoolMatch = findExpectedDef(EXPECTED_SCHOOL_TEMPLATES, fileName);
-  if (schoolMatch) return schoolMatch.dateCol;
-  const secMatch = findExpectedDef(EXPECTED_SECRETARY_TEMPLATES, fileName);
-  if (secMatch) return secMatch.dateCol;
+const FALLBACK_TEMPLATE_RULES = [
+  {
+    pattern: /communication\s*plan|comms\s*plan/i,
+    dateCol: "Date: Comms Plan",
+    fallbackDateCol: null,
+    sentCols: ["Plan Sent", "Email #1: Comms Plan"],
+    role: "comms",
+  },
+  {
+    pattern: /aha\s*led\s*kickoff\s*reminder/i,
+    dateCol: "Date: AHA Led Kickoff Reminder",
+    fallbackDateCol: "Kickoff Date",
+    sentCols: ["Kickoff Sent", "Email #3: Kickoff Reminder"],
+    role: "volunteer",
+  },
+  {
+    pattern: /school\s*led\s*kickoff\s*reminder/i,
+    dateCol: "Date: School Led Kickoff Reminder",
+    fallbackDateCol: "Kickoff Date",
+    sentCols: ["Kickoff Sent", "Email #3: Kickoff Reminder"],
+    role: "volunteer",
+  },
+  {
+    pattern: /kickoff\s*reminder/i,
+    dateCol: "Kickoff Date",
+    fallbackDateCol: null,
+    sentCols: ["Kickoff Sent", "Email #3: Kickoff Reminder"],
+    role: "volunteer",
+  },
+  {
+    pattern: /^\d+\s*template.*staff/i,
+    dateCol: "Staff Email Date",
+    fallbackDateCol: "Save the Date",
+    sentCols: ["Staff Email Sent", "Email #2: Staff"],
+    role: "comms",
+  },
+  {
+    pattern: /staff\s*email|\bstaff\b/i,
+    dateCol: "Save the Date",
+    fallbackDateCol: "Staff Email Date",
+    sentCols: ["Staff Email Sent", "Email #2: Staff"],
+    role: "comms",
+  },
+  {
+    pattern: /final\s*social\s*media|thanks.*social\s*media/i,
+    dateCol: "Final Social Media",
+    fallbackDateCol: null,
+    sentCols: ["Final Social Media Sent", "Email #8: Thanks & Social"],
+    role: "comms",
+  },
+  {
+    pattern: /save\s*the\s*date|email\s*1\b/i,
+    dateCol: "Save the Date",
+    fallbackDateCol: null,
+    sentCols: ["Save the Date Sent", "Email #4: Save the Date"],
+    role: "comms",
+  },
+  {
+    pattern: /last\s*chance|email\s*4\b/i,
+    dateCol: "Last Chance",
+    fallbackDateCol: null,
+    sentCols: ["Last Chance Sent", "Email #7: Last Chance"],
+    role: "comms",
+  },
+  {
+    pattern: /mid\s*event|email\s*3\b/i,
+    dateCol: "Mid Event",
+    fallbackDateCol: null,
+    sentCols: ["Mid Event Sent", "Email #6: Mid Event"],
+    role: "comms",
+  },
+  {
+    pattern: /kickoff|email\s*2\b/i,
+    dateCol: "Kickoff Date",
+    fallbackDateCol: null,
+    sentCols: ["Kickoff Sent", "Email #5: Kickoff"],
+    role: "comms",
+  },
+];
 
-  if (/aha\s*led\s*kickoff\s*reminder/i.test(fileName)) return "Date: AHA Led Kickoff Reminder";
-  if (/school\s*led\s*kickoff\s*reminder/i.test(fileName)) return "Date: School Led Kickoff Reminder";
-  if (/final\s*social\s*media|thanks.*social\s*media/i.test(fileName)) return "Final Social Media";
-  if (/communication\s*plan|comms\s*plan/i.test(fileName)) return "Date: Comms Plan";
-  if (/^\d+\s*template.*staff/i.test(fileName)) return "Staff Email Date";
-  if (/email\s*1/i.test(fileName) || /save\s*the\s*date/i.test(fileName) || /staff\s*email/i.test(fileName)) {
-    return "Save the Date";
-  }
-  if (/email\s*2/i.test(fileName) || /kickoff/i.test(fileName)) return "Kickoff Date";
-  if (/email\s*3/i.test(fileName) || /mid\s*event/i.test(fileName)) return "Mid Event";
-  if (/email\s*4/i.test(fileName) || /last\s*chance/i.test(fileName)) return "Last Chance";
-  return null;
-}
-
-function lookupRowValueByHeaders(row, headerCandidates) {
-  if (!row || !headerCandidates || headerCandidates.length === 0) {
-    return { col: null, value: null };
-  }
-  const byNorm = new Map();
-  for (const key of Object.keys(row)) {
-    if (!key || key.startsWith("_")) continue;
-    const norm = normalizeMergeKey(key);
-    if (norm && !byNorm.has(norm)) byNorm.set(norm, key);
-  }
-  for (const candidate of headerCandidates) {
-    if (!candidate) continue;
-    if (candidate in row) {
-      return { col: candidate, value: row[candidate] };
-    }
-    const matchedKey = byNorm.get(normalizeMergeKey(candidate));
-    if (matchedKey) {
-      return { col: matchedKey, value: row[matchedKey] };
-    }
-  }
-  return { col: null, value: null };
-}
-
-function inferEmailRuleForTemplate(fileName) {
+function resolveTemplateRule(fileName) {
   const name = String(fileName || "");
-  if (/communication\s*plan|comms\s*plan/i.test(name)) {
+  const catalogMatch =
+    findExpectedDef(EXPECTED_SCHOOL_TEMPLATES, name) ||
+    findExpectedDef(EXPECTED_SECRETARY_TEMPLATES, name);
+  if (catalogMatch) {
     return {
-      dateCol: "Date: Comms Plan",
-      fallbackDateCol: null,
-      sentCols: ["Plan Sent", "Email #1: Comms Plan"],
-      role: "comms",
+      dateCol: catalogMatch.dateCol || null,
+      fallbackDateCol: catalogMatch.fallbackDateCol || null,
+      sentCols: Array.isArray(catalogMatch.sentCols) ? catalogMatch.sentCols : [],
+      role: catalogMatch.defaultRecipientRole || "comms",
     };
   }
-  if (/staff/i.test(name)) {
+
+  const fallback = FALLBACK_TEMPLATE_RULES.find((rule) => rule.pattern.test(name));
+  if (fallback) {
     return {
-      dateCol: /school\s*-/i.test(name) ? "Save the Date" : "Staff Email Date",
-      fallbackDateCol: /school\s*-/i.test(name) ? "Staff Email Date" : "Save the Date",
-      sentCols: ["Staff Email Sent", "Email #2: Staff"],
-      role: "comms",
+      dateCol: fallback.dateCol,
+      fallbackDateCol: fallback.fallbackDateCol,
+      sentCols: fallback.sentCols,
+      role: fallback.role,
     };
   }
-  if (/aha\s*led\s*kickoff\s*reminder/i.test(name)) {
-    return {
-      dateCol: "Date: AHA Led Kickoff Reminder",
-      fallbackDateCol: "Kickoff Date",
-      sentCols: ["Kickoff Sent", "Email #3: Kickoff Reminder"],
-      role: "volunteer",
-    };
-  }
-  if (/school\s*led\s*kickoff\s*reminder/i.test(name)) {
-    return {
-      dateCol: "Date: School Led Kickoff Reminder",
-      fallbackDateCol: "Kickoff Date",
-      sentCols: ["Kickoff Sent", "Email #3: Kickoff Reminder"],
-      role: "volunteer",
-    };
-  }
-  if (/kickoff\s*reminder/i.test(name)) {
-    return {
-      dateCol: "Kickoff Date",
-      fallbackDateCol: null,
-      sentCols: ["Kickoff Sent", "Email #3: Kickoff Reminder"],
-      role: "volunteer",
-    };
-  }
-  if (/save\s*the\s*date|email\s*1\b/i.test(name)) {
-    return {
-      dateCol: "Save the Date",
-      fallbackDateCol: null,
-      sentCols: ["Save the Date Sent", "Email #4: Save the Date"],
-      role: "comms",
-    };
-  }
-  if (/final\s*social\s*media|thanks.*social\s*media/i.test(name)) {
-    return {
-      dateCol: "Final Social Media",
-      fallbackDateCol: null,
-      sentCols: ["Final Social Media Sent", "Email #8: Thanks & Social"],
-      role: "comms",
-    };
-  }
-  if (/last\s*chance|email\s*4\b/i.test(name)) {
-    return {
-      dateCol: "Last Chance",
-      fallbackDateCol: null,
-      sentCols: ["Last Chance Sent", "Email #7: Last Chance"],
-      role: "comms",
-    };
-  }
-  if (/mid\s*event|email\s*3\b/i.test(name)) {
-    return {
-      dateCol: "Mid Event",
-      fallbackDateCol: null,
-      sentCols: ["Mid Event Sent", "Email #6: Mid Event"],
-      role: "comms",
-    };
-  }
-  if (/kickoff|email\s*2\b/i.test(name)) {
-    return {
-      dateCol: "Kickoff Date",
-      fallbackDateCol: null,
-      sentCols: ["Kickoff Sent", "Email #5: Kickoff"],
-      role: "comms",
-    };
-  }
+
   return {
     dateCol: null,
     fallbackDateCol: null,
@@ -351,66 +333,8 @@ function inferEmailRuleForTemplate(fileName) {
   };
 }
 
-function inferEmailMetaForTemplate(tmpl, row = null) {
-  const fileName = tmpl ? tmpl.name : "";
-  const rule = inferEmailRuleForTemplate(fileName);
-  const dateCol = rule.dateCol || (tmpl && tmpl.dateCol) || null;
-  const fallbackDateCol = rule.fallbackDateCol || null;
-  let recipientRole = rule.role || "comms";
-
-  if (Array.isArray(tmpl && tmpl.placeholders) && tmpl.placeholders.length > 0) {
-    const norms = tmpl.placeholders.map((tok) => normalizeMergeKey(tok));
-    if (norms.includes("volunteername") && !norms.includes("commsname")) {
-      recipientRole = "volunteer";
-    }
-  }
-
-  let dateColUsed = null;
-  let isoDate = "";
-  if (row) {
-    const primary = dateCol ? lookupRowValueByHeaders(row, [dateCol]) : { col: null, value: null };
-    const primaryIso = toIsoDateInputValue(primary.value);
-    if (primaryIso) {
-      isoDate = primaryIso;
-      dateColUsed = primary.col || dateCol;
-    } else if (fallbackDateCol) {
-      const fb = lookupRowValueByHeaders(row, [fallbackDateCol]);
-      const fbIso = toIsoDateInputValue(fb.value);
-      if (fbIso) {
-        isoDate = fbIso;
-        dateColUsed = fb.col || fallbackDateCol;
-      }
-    }
-  }
-
-  let isAlreadySent = false;
-  let sentColMatched = null;
-  let sentLabel = "";
-  if (row && rule.sentCols.length > 0) {
-    const NEGATIVE_SENT_VALUES = new Set(["", "0", "false", "no", "n", "unsent", "pending"]);
-    for (const candidate of rule.sentCols) {
-      const found = lookupRowValueByHeaders(row, [candidate]);
-      const str = cleanStr(found.value);
-      if (str && !NEGATIVE_SENT_VALUES.has(str.toLowerCase())) {
-        isAlreadySent = true;
-        sentColMatched = found.col || candidate;
-        sentLabel = `${sentColMatched}: ${str}`;
-        break;
-      }
-    }
-  }
-
-  return {
-    dateCol,
-    fallbackDateCol,
-    dateColUsed,
-    isoDate,
-    recipientRole,
-    sentCols: rule.sentCols,
-    isAlreadySent,
-    sentColMatched,
-    sentLabel,
-  };
+function inferDateColumnForTemplate(fileName) {
+  return resolveTemplateRule(fileName).dateCol;
 }
 
 function classifyTemplate(fileName, relativePath = "", forcedCategory = null) {
@@ -523,31 +447,35 @@ function getOrderedTemplates({ includeDisabledGroups = false } = {}) {
   return result;
 }
 
-function allocateUniqueFolderName(baseFolder, usedFoldersLower) {
-  let candidate = baseFolder || "School";
+function allocateUniqueKey(
+  base,
+  usedSet,
+  formatCandidate = (b, suffix) => `${b} (${suffix})`,
+  toKey = (val) => String(val).toLowerCase()
+) {
+  let candidate = base;
   let suffix = 2;
-  while (usedFoldersLower.has(candidate.toLowerCase())) {
-    candidate = `${baseFolder} (${suffix})`;
+  while (usedSet.has(toKey(candidate))) {
+    candidate = formatCandidate(base, suffix);
     suffix++;
   }
-  usedFoldersLower.add(candidate.toLowerCase());
+  usedSet.add(toKey(candidate));
   return candidate;
 }
 
-function allocateUniqueOutputName(outputName, subfolder, usedRelPathsLower) {
-  const makeRel = (name) => (subfolder ? `${subfolder}/${name}` : name);
-  if (!usedRelPathsLower) return outputName;
+function allocateUniqueFolderName(baseFolder, usedFoldersLower) {
+  return allocateUniqueKey(baseFolder || "School", usedFoldersLower);
+}
 
-  let candidate = outputName;
-  let suffix = 2;
+function allocateUniqueOutputName(outputName, subfolder, usedRelPathsLower) {
+  if (!usedRelPathsLower) return outputName;
   const extMatch = outputName.match(/^([\s\S]*?)(\.[^.]+)$/);
   const stem = extMatch ? extMatch[1] : outputName;
   const ext = extMatch ? extMatch[2] : "";
-
-  while (usedRelPathsLower.has(makeRel(candidate).toLowerCase())) {
-    candidate = `${stem} (${suffix})${ext}`;
-    suffix++;
-  }
-  usedRelPathsLower.add(makeRel(candidate).toLowerCase());
-  return candidate;
+  return allocateUniqueKey(
+    outputName,
+    usedRelPathsLower,
+    (_base, suffix) => `${stem} (${suffix})${ext}`,
+    (name) => (subfolder ? `${subfolder}/${name}` : name).toLowerCase()
+  );
 }

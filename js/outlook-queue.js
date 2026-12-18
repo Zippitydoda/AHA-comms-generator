@@ -206,6 +206,91 @@ function resolveDefaultRecipientsForRow(row, recipientRole, ccVolunteer) {
   };
 }
 
+function lookupRowValueByHeaders(row, headerCandidates) {
+  if (!row || !headerCandidates || headerCandidates.length === 0) {
+    return { col: null, value: null };
+  }
+  const byNorm = new Map();
+  for (const key of Object.keys(row)) {
+    if (!key || key.startsWith("_")) continue;
+    const norm = normalizeMergeKey(key);
+    if (norm && !byNorm.has(norm)) byNorm.set(norm, key);
+  }
+  for (const candidate of headerCandidates) {
+    if (!candidate) continue;
+    if (candidate in row) {
+      return { col: candidate, value: row[candidate] };
+    }
+    const matchedKey = byNorm.get(normalizeMergeKey(candidate));
+    if (matchedKey) {
+      return { col: matchedKey, value: row[matchedKey] };
+    }
+  }
+  return { col: null, value: null };
+}
+
+function inferEmailMetaForTemplate(tmpl, row = null) {
+  const fileName = tmpl ? tmpl.name : "";
+  const rule = resolveTemplateRule(fileName);
+  const dateCol = rule.dateCol || (tmpl && tmpl.dateCol) || null;
+  const fallbackDateCol = rule.fallbackDateCol || null;
+  let recipientRole = rule.role || "comms";
+
+  if (Array.isArray(tmpl && tmpl.placeholders) && tmpl.placeholders.length > 0) {
+    const norms = tmpl.placeholders.map((tok) => normalizeMergeKey(tok));
+    if (norms.includes("volunteername") && !norms.includes("commsname")) {
+      recipientRole = "volunteer";
+    }
+  }
+
+  let dateColUsed = null;
+  let isoDate = "";
+  if (row) {
+    const primary = dateCol ? lookupRowValueByHeaders(row, [dateCol]) : { col: null, value: null };
+    const primaryIso = toIsoDateInputValue(primary.value);
+    if (primaryIso) {
+      isoDate = primaryIso;
+      dateColUsed = primary.col || dateCol;
+    } else if (fallbackDateCol) {
+      const fb = lookupRowValueByHeaders(row, [fallbackDateCol]);
+      const fbIso = toIsoDateInputValue(fb.value);
+      if (fbIso) {
+        isoDate = fbIso;
+        dateColUsed = fb.col || fallbackDateCol;
+      }
+    }
+  }
+
+  let isAlreadySent = false;
+  let sentColMatched = null;
+  let sentLabel = "";
+  if (row && rule.sentCols.length > 0) {
+    const NEGATIVE_SENT_VALUES = new Set(["", "0", "false", "no", "n", "unsent", "pending"]);
+    for (const candidate of rule.sentCols) {
+      const found = lookupRowValueByHeaders(row, [candidate]);
+      const str = cleanStr(found.value);
+      if (str && !NEGATIVE_SENT_VALUES.has(str.toLowerCase())) {
+        isAlreadySent = true;
+        sentColMatched = found.col || candidate;
+        sentLabel = `${sentColMatched}: ${str}`;
+        break;
+      }
+    }
+  }
+
+  return {
+    dateCol,
+    fallbackDateCol,
+    dateColUsed,
+    isoDate,
+    recipientRole,
+    sentCols: rule.sentCols,
+    isAlreadySent,
+    sentColMatched,
+    sentLabel,
+  };
+}
+
 async function rebuildOutlookQueue({ resetOverrides = false } = {}) {
   syncOutlookTemplateSelectionDefaults();
   renderOutlookTemplateFilterChips();
@@ -287,15 +372,12 @@ async function rebuildOutlookQueue({ resetOverrides = false } = {}) {
           conversionWarnings: emailDoc.warnings,
         };
 
-        let slug = buildQueueSlug(item);
-        let suffix = 2;
-        const baseSlug = slug;
-        while (usedSlugs.has(slug)) {
-          slug = `${baseSlug}-${suffix}`;
-          suffix++;
-        }
-        usedSlugs.add(slug);
-        item.slug = slug;
+        item.slug = allocateUniqueKey(
+          buildQueueSlug(item),
+          usedSlugs,
+          (base, suffix) => `${base}-${suffix}`,
+          (s) => s
+        );
 
         nextItems.push(item);
       }
@@ -327,21 +409,11 @@ function scheduleOutlookQueueRebuild(delayMs = 220) {
 }
 
 function showOutlookQueueStatus(kind, message) {
-  const el = document.getElementById("outlookQueueStatus");
-  if (!el) return;
-  el.classList.remove("hidden", "status-ok", "status-warn", "status-err");
-  if (kind === "ok") el.classList.add("status-ok");
-  else if (kind === "warn") el.classList.add("status-warn");
-  else el.classList.add("status-err");
-  el.textContent = message;
+  setStatusBanner("outlookQueueStatus", kind, message);
 }
 
 function clearOutlookQueueStatus() {
-  const el = document.getElementById("outlookQueueStatus");
-  if (!el) return;
-  el.classList.add("hidden");
-  el.classList.remove("status-ok", "status-warn", "status-err");
-  el.textContent = "";
+  setStatusBanner("outlookQueueStatus", "clear", "");
 }
 
 function updateOutlookRowValidationUi(item, tr) {
@@ -617,10 +689,7 @@ async function saveOutlookQueueToOneDriveFolder() {
     let written = 0;
     for (const { item } of entries) {
       const payload = buildPowerAutomatePayloadForItem(item, state.outlookQueue.mode);
-      const fileHandle = await queueDir.getFileHandle(`${item.slug}.json`, { create: true });
-      const writable = await fileHandle.createWritable();
-      await writable.write(JSON.stringify(payload, null, 2));
-      await writable.close();
+      await writeFileToDirectoryHandle(queueDir, `${item.slug}.json`, JSON.stringify(payload, null, 2));
       written++;
     }
 

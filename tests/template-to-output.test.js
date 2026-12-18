@@ -16,11 +16,8 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const crypto = require("node:crypto");
-const vm = require("node:vm");
 
-const { DOMParser, XMLSerializer } = require("./xml-dom-shim.js");
-
-const ROOT_DIR = path.resolve(__dirname, "..");
+const { ROOT_DIR, DOMParser, loadStudioContext } = require("./test-harness.js");
 const BUNDLE_DIR = path.join(ROOT_DIR, "KHC Communication - Templates");
 const EXCEL_PATH = fs.existsSync(path.join(BUNDLE_DIR, "Comms Merge.xlsx"))
   ? path.join(BUNDLE_DIR, "Comms Merge.xlsx")
@@ -36,84 +33,7 @@ const OUTPUT_DIR = path.join(BUNDLE_DIR, "Output");
 const W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 
 function loadAppContext() {
-  const XLSX = require(path.join(ROOT_DIR, "vendor/xlsx.full.min.js"));
-  const JSZip = require(path.join(ROOT_DIR, "vendor/jszip.min.js"));
-
-  const docxCtx = {
-    JSZip,
-    DOMParser,
-    XMLSerializer,
-    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, DOCUMENT_NODE: 9 },
-    window: {},
-  };
-  docxCtx.globalThis = docxCtx;
-  vm.runInNewContext(
-    fs.readFileSync(path.join(ROOT_DIR, "vendor/docx-preview.min.js"), "utf8"),
-    docxCtx
-  );
-
-  const mockElement = {
-    addEventListener: () => {},
-    classList: { add: () => {}, remove: () => {}, toggle: () => {} },
-    querySelectorAll: () => [],
-    replaceChildren: () => {},
-    setAttribute: () => {},
-    getAttribute: () => "",
-    closest: () => mockElement,
-    style: {},
-  };
-
-  const sandbox = {
-    XLSX,
-    JSZip,
-    DOMParser,
-    XMLSerializer,
-    URL: { createObjectURL: () => "blob:test", revokeObjectURL: () => {} },
-    Blob,
-    Uint8Array,
-    Set,
-    Map,
-    Date,
-    Math,
-    Number,
-    String,
-    Object,
-    Array,
-    RegExp,
-    Promise,
-    console,
-    Intl,
-    TextEncoder,
-    unescape,
-    encodeURIComponent,
-    setTimeout,
-    clearTimeout,
-    window: { XLSX, JSZip, docx: docxCtx.docx },
-    document: {
-      addEventListener: () => {},
-      getElementById: () => mockElement,
-      querySelector: () => mockElement,
-      querySelectorAll: () => [],
-      createElement: () => mockElement,
-    },
-  };
-
-  const jsModules = [
-    "js/formatting.js",
-    "js/excel-parser.js",
-    "js/docx-merge.js",
-    "js/docx-to-email.js",
-    "js/pdf-export.js",
-    "js/state.js",
-    "js/studio-ui.js",
-    "js/outlook-queue.js",
-    "js/app.js",
-  ];
-  const combinedAppCode = jsModules
-    .map((relPath) => fs.readFileSync(path.join(ROOT_DIR, relPath), "utf8"))
-    .join("\n;\n");
-  vm.runInNewContext(`${combinedAppCode}\n;this.state = state;`, sandbox);
-  return { app: sandbox, XLSX, JSZip, docxPreview: docxCtx.docx };
+  return loadStudioContext({ loadDocxPreview: true });
 }
 
 function extractParagraphTexts(xmlString, app) {
@@ -799,7 +719,7 @@ test("6. Multi-sheet tracker workbook: selects Comms tab, skips Row 1 banner, ma
 
   // Verify updated 9-file Secretary Emails list classification & ordering
   const newSecretaryFiles = [
-    "8 TEMPLATE - FY27 Last Chance.docx",
+    "8 TEMPLATE - FY27 Final Social Media Reminder.docx",
     "1 TEMPLATE - FY27 Communication Plan.docx",
     "3 TEMPLATE - School Led Kickoff Reminder.docx",
     "3 TEMPLATE - AHA Led Kickoff Reminder.docx",
@@ -807,7 +727,7 @@ test("6. Multi-sheet tracker workbook: selects Comms tab, skips Row 1 banner, ma
     "4 TEMPLATE - FY27 Save the Date.docx",
     "5 TEMPLATE - FY27 Kickoff.docx",
     "6 TEMPLATE - FY27 Mid Event.docx",
-    "7 TEMPLATE - FY27 Final Social Media Reminder.docx",
+    "7 TEMPLATE - FY27 Last Chance.docx",
   ];
   for (const name of newSecretaryFiles) {
     app.registerTemplateBuffer(name, tmplBuf, name, null);
@@ -823,8 +743,8 @@ test("6. Multi-sheet tracker workbook: selects Comms tab, skips Row 1 banner, ma
       "4 TEMPLATE - FY27 Save the Date.docx",
       "5 TEMPLATE - FY27 Kickoff.docx",
       "6 TEMPLATE - FY27 Mid Event.docx",
-      "7 TEMPLATE - FY27 Final Social Media Reminder.docx",
-      "8 TEMPLATE - FY27 Last Chance.docx",
+      "7 TEMPLATE - FY27 Last Chance.docx",
+      "8 TEMPLATE - FY27 Final Social Media Reminder.docx",
     ]
   );
 });

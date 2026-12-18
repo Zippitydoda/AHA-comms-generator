@@ -10,154 +10,15 @@ const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
 const fs = require("node:fs");
 const path = require("node:path");
-const vm = require("node:vm");
 
-const { DOMParser, XMLSerializer } = require("./xml-dom-shim.js");
-
-const ROOT_DIR = path.resolve(__dirname, "..");
-
-function createMockElement() {
-  const classes = new Set();
-  return {
-    addEventListener: () => {},
-    classList: {
-      add: (...names) => names.forEach((n) => classes.add(n)),
-      remove: (...names) => names.forEach((n) => classes.delete(n)),
-      toggle: (name, force) => {
-        if (force === undefined) {
-          if (classes.has(name)) classes.delete(name);
-          else classes.add(name);
-        } else if (force) {
-          classes.add(name);
-        } else {
-          classes.delete(name);
-        }
-      },
-      contains: (name) => classes.has(name),
-    },
-    querySelectorAll: () => [],
-    querySelector: () => null,
-    replaceChildren: () => {},
-    appendChild: () => {},
-    childNodes: [],
-    setAttribute: () => {},
-    getAttribute: () => "",
-    hasAttribute: () => false,
-    closest: () => null,
-    style: {},
-    innerHTML: "",
-    textContent: "",
-    value: "",
-    checked: false,
-    disabled: false,
-    options: [],
-  };
-}
+const { ROOT_DIR, getCanonicalAppScripts, loadStudioContext } = require("./test-harness.js");
 
 function loadAppWithDefaults({ protocol = "file:", loadBundle = true, fetchImpl = null } = {}) {
-  const XLSX = require(path.join(ROOT_DIR, "vendor/xlsx.full.min.js"));
-  const JSZip = require(path.join(ROOT_DIR, "vendor/jszip.min.js"));
-
-  const elementsById = new Map();
-  const appendedHeadNodes = [];
-  let existingCspMeta = null;
-
-  function getEl(id) {
-    if (!elementsById.has(id)) {
-      elementsById.set(id, createMockElement());
-    }
-    return elementsById.get(id);
-  }
-
-  const windowObj = {
-    XLSX,
-    JSZip,
-    docx: { renderAsync: async () => {} },
-    location: { protocol },
-  };
-
-  const sandbox = {
-    XLSX,
-    JSZip,
-    Buffer,
-    DOMParser,
-    XMLSerializer,
-    URL: { createObjectURL: () => "blob:test", revokeObjectURL: () => {} },
-    Blob,
-    Uint8Array,
-    Set,
-    Map,
-    Date,
-    Math,
-    Number,
-    String,
-    Object,
-    Array,
-    RegExp,
-    Promise,
-    console,
-    Intl,
-    TextEncoder,
-    encodeURIComponent,
-    setTimeout,
-    clearTimeout,
-    fetch: fetchImpl,
-    window: windowObj,
-    document: {
-      addEventListener: () => {},
-      getElementById: (id) => getEl(id),
-      querySelector: (sel) => {
-        if (sel === 'meta[http-equiv="Content-Security-Policy"]') return existingCspMeta;
-        return createMockElement();
-      },
-      querySelectorAll: () => [],
-      createElement: (tag) => ({
-        ...createMockElement(),
-        tagName: tag.toUpperCase(),
-        httpEquiv: "",
-        content: "",
-        src: "",
-      }),
-      head: {
-        appendChild: (node) => {
-          appendedHeadNodes.push(node);
-          if (node && node.httpEquiv === "Content-Security-Policy") {
-            existingCspMeta = node;
-          }
-        },
-      },
-    },
-  };
-
-  const modules = [
-    "js/formatting.js",
-    "js/excel-parser.js",
-    "js/docx-merge.js",
-    "js/docx-to-email.js",
-    "js/state.js",
-    "js/studio-ui.js",
-    "js/outlook-queue.js",
-    "js/default-manifest.js",
-    ...(loadBundle ? ["js/default-bundle.js"] : []),
-    "js/default-loader.js",
-    "js/app.js",
-  ];
-
-  const combined = modules
-    .map((relPath) => fs.readFileSync(path.join(ROOT_DIR, relPath), "utf8"))
-    .join("\n;\n");
-
-  vm.runInNewContext(
-    `${combined}\n;this.state = state;this.windowObj = window;`,
-    sandbox
-  );
-
-  return {
-    app: sandbox,
-    windowObj: sandbox.windowObj,
-    appendedHeadNodes,
-    getEl,
-  };
+  return loadStudioContext({
+    protocol,
+    loadDefaultBundle: loadBundle,
+    fetchImpl,
+  });
 }
 
 function sha256(buf) {
@@ -298,4 +159,41 @@ test("5. User-override guard prevents non-forced defaults from overwriting uploa
   assert.equal(tmplResult, false);
   assert.equal(app.state.templates.size, 1);
   assert.ok(app.state.templates.has("custom::MyTemplate.docx"));
+});
+
+test("6. Canonical script DAG order and single-source template rule consistency", () => {
+  const scripts = getCanonicalAppScripts();
+  assert.deepEqual(scripts, [
+    "js/formatting.js",
+    "js/dom-utils.js",
+    "js/excel-parser.js",
+    "js/docx-merge.js",
+    "js/docx-to-email.js",
+    "js/pdf-export.js",
+    "js/state.js",
+    "js/default-manifest.js",
+    "js/default-loader.js",
+    "js/studio-ui.js",
+    "js/outlook-queue.js",
+    "js/app.js",
+  ]);
+
+  const { app } = loadAppWithDefaults({ protocol: "file:", loadBundle: false });
+
+  // Single-source-of-truth: every expected template resolves identically across inferDateColumnForTemplate and resolveTemplateRule
+  const allExpected = [...app.EXPECTED_SCHOOL_TEMPLATES, ...app.EXPECTED_SECRETARY_TEMPLATES];
+  for (const exp of allExpected) {
+    const rule = app.resolveTemplateRule(exp.name);
+    assert.equal(app.inferDateColumnForTemplate(exp.name), rule.dateCol);
+    assert.equal(rule.dateCol, exp.dateCol || null);
+    assert.equal(rule.fallbackDateCol, exp.fallbackDateCol || null);
+    assert.equal(rule.role, exp.defaultRecipientRole || "comms");
+  }
+
+  // Slots 7 & 8 align with Updated Templates/ numbering
+  assert.equal(app.EXPECTED_SECRETARY_TEMPLATES[7].name, "7 TEMPLATE - FY27 Last Chance.docx");
+  assert.equal(
+    app.EXPECTED_SECRETARY_TEMPLATES[8].name,
+    "8 TEMPLATE - FY27 Final Social Media Reminder.docx"
+  );
 });

@@ -111,14 +111,10 @@ function syncUiAfterDataChange({
   resetQueueOverrides = false,
 } = {}) {
   renderTemplateChecklists();
-  if (typeof syncDefaultActionButtons === "function") {
-    syncDefaultActionButtons();
-  }
+  syncDefaultActionButtons();
   syncLiveStudioControls({ reloadEditor, triggerRender });
   updateGenerateButtonState();
-  if (typeof rebuildOutlookQueue === "function") {
-    rebuildOutlookQueue(resetQueueOverrides ? { resetOverrides: true } : undefined);
-  }
+  rebuildOutlookQueue(resetQueueOverrides ? { resetOverrides: true } : undefined);
 }
 
 function clearTemplatesState({ revokeBlobs = true } = {}) {
@@ -293,9 +289,7 @@ async function downloadCurrentPreviewPdf() {
         })
       : new Uint8Array(tmpl.buf);
 
-    const stripEmailHeaderBlock =
-      typeof isSchoolEmailPdfHeaderStripTarget === "function" &&
-      isSchoolEmailPdfHeaderStripTarget(tmpl);
+    const stripEmailHeaderBlock = isSchoolEmailPdfHeaderStripTarget(tmpl);
     const pdfBytes = await generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock });
     const blob = new Blob([pdfBytes], { type: PDF_MIME });
     triggerBlobDownload(blob, spec.pdfOutputName);
@@ -389,9 +383,7 @@ async function runGeneration() {
 
         if (includePdf) {
           progressText.textContent = `Rendering PDF ${mergeInfo.schoolName} — ${spec.pdfOutputName}...`;
-          const stripEmailHeaderBlock =
-            typeof isSchoolEmailPdfHeaderStripTarget === "function" &&
-            isSchoolEmailPdfHeaderStripTarget(tmpl);
+          const stripEmailHeaderBlock = isSchoolEmailPdfHeaderStripTarget(tmpl);
           const pdfBytes = await generatePdfFromDocxBytes(docxBytes, { stripEmailHeaderBlock });
           targetZipFolder.file(spec.pdfOutputName, pdfBytes);
           schoolFiles.push({
@@ -438,17 +430,6 @@ async function runGeneration() {
   }
 }
 
-function triggerBlobDownload(blob, filename) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 60000);
-}
-
 async function saveDirectlyToFolder() {
   if (typeof window.showDirectoryPicker !== "function") return;
   const banner = document.getElementById("folderSaveBanner");
@@ -477,10 +458,7 @@ async function saveDirectlyToFolder() {
             targetDirHandle = subDirCache.get(f.subfolder);
           }
 
-          const fileHandle = await targetDirHandle.getFileHandle(f.name, { create: true });
-          const writable = await fileHandle.createWritable();
-          await writable.write(f.bytes);
-          await writable.close();
+          await writeFileToDirectoryHandle(targetDirHandle, f.name, f.bytes);
           writtenCount++;
         } catch (fileErr) {
           skipped.push(`${school.folderName}/${f.relPath}`);
@@ -585,13 +563,8 @@ function installRuntimeCsp() {
 }
 
 async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
-  const manifest = typeof getDefaultManifest === "function" ? getDefaultManifest() : null;
-  if (
-    !manifest ||
-    !Array.isArray(manifest.templates) ||
-    manifest.templates.length === 0 ||
-    typeof loadDefaultAssetBuffer !== "function"
-  ) {
+  const manifest = getDefaultManifest();
+  if (!manifest || !Array.isArray(manifest.templates) || manifest.templates.length === 0) {
     return false;
   }
   if (!force && state.defaults.templatesLoadedByUser) {
@@ -604,9 +577,7 @@ async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
   }
 
   state.defaults.loadingTemplates = true;
-  if (typeof syncDefaultActionButtons === "function") {
-    syncDefaultActionButtons();
-  }
+  syncDefaultActionButtons();
 
   const total = manifest.templates.length;
   let fetchedCount = 0;
@@ -614,7 +585,7 @@ async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
 
   try {
     const loadedAssets = [];
-    const batchSize = typeof isFileProtocol === "function" && isFileProtocol() ? 1 : 4;
+    const batchSize = isFileProtocol() ? 1 : 4;
 
     for (let i = 0; i < manifest.templates.length; i += batchSize) {
       if (!force && state.defaults.templatesLoadedByUser) {
@@ -662,9 +633,7 @@ async function loadDefaultTemplates({ force = false, syncStudio = true } = {}) {
     throw err;
   } finally {
     state.defaults.loadingTemplates = false;
-    if (typeof syncDefaultActionButtons === "function") {
-      syncDefaultActionButtons();
-    }
+    syncDefaultActionButtons();
   }
 }
 
@@ -687,16 +656,12 @@ async function loadDefaultUploads() {
     syncUiAfterDataChange({ reloadEditor: false, triggerRender: true });
   }
 
-  if (typeof syncDefaultActionButtons === "function") {
-    syncDefaultActionButtons();
-  }
+  syncDefaultActionButtons();
 }
 
 async function initApp() {
   try {
-    if (typeof ensureFileProtocolDefaultBundle === "function") {
-      await ensureFileProtocolDefaultBundle();
-    }
+    await ensureFileProtocolDefaultBundle();
   } finally {
     installRuntimeCsp();
   }
@@ -706,18 +671,16 @@ async function initApp() {
     typeof window.JSZip === "undefined" ||
     typeof window.docx === "undefined"
   ) {
-    const statusEl = document.getElementById("excelStatus");
-    statusEl.classList.remove("hidden");
-    statusEl.classList.add("status-err");
-    statusEl.textContent =
-      "Required libraries (SheetJS / JSZip / docx-preview) could not be loaded from vendor/. Verify vendor/*.min.js files are present.";
+    showUploadError(
+      "Required libraries (SheetJS / JSZip / docx-preview) could not be loaded from vendor/. Verify vendor/*.min.js files are present.",
+      "excelStatus"
+    );
     return;
   }
 
+  state.hooks.onSchoolMutated = () => scheduleOutlookQueueRebuild();
   renderTemplateChecklists();
-  if (typeof syncDefaultActionButtons === "function") {
-    syncDefaultActionButtons();
-  }
+  syncDefaultActionButtons();
 
   // Quick Load, Excel, and Template file/folder inputs
   wireFileInput("projectFolderInput", "load project folder", (files) =>
@@ -852,9 +815,7 @@ async function initApp() {
     });
     clearGeneratedOutputs();
     syncSelectedSchoolsCount();
-    if (typeof scheduleOutlookQueueRebuild === "function") {
-      scheduleOutlookQueueRebuild(60);
-    }
+    scheduleOutlookQueueRebuild(60);
   });
 
   document.getElementById("schoolsTableBody").addEventListener("change", (e) => {
@@ -864,9 +825,7 @@ async function initApp() {
         state.schools[idx]._selected = e.target.checked;
         clearGeneratedOutputs();
         syncSelectedSchoolsCount();
-        if (typeof scheduleOutlookQueueRebuild === "function") {
-          scheduleOutlookQueueRebuild(60);
-        }
+        scheduleOutlookQueueRebuild(60);
       }
     }
   });
@@ -1006,9 +965,7 @@ async function initApp() {
     }
   });
 
-  if (typeof wireOutlookQueueEvents === "function") {
-    wireOutlookQueueEvents();
-  }
+  wireOutlookQueueEvents();
 
   // Non-blocking auto-load of default Updated Templates
   loadDefaultUploads();

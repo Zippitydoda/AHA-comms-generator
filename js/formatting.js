@@ -339,29 +339,6 @@ function isDateColumn(colName, val, excelDateColumns = null) {
   return false;
 }
 
-function collectBlobUrlsFromContainers(...containers) {
-  const urls = new Set();
-  for (const container of containers) {
-    if (!container) continue;
-    if (typeof container.querySelectorAll === "function") {
-      container.querySelectorAll("[src], image").forEach((el) => {
-        const src =
-          el.getAttribute("src") ||
-          el.getAttribute("href") ||
-          el.getAttribute("xlink:href") ||
-          "";
-        if (src.startsWith("blob:")) urls.add(src);
-      });
-    }
-    const text = container.textContent || "";
-    const matches = text.matchAll(/blob:[^)"'\s]+/g);
-    for (const m of matches) {
-      urls.add(m[0]);
-    }
-  }
-  return Array.from(urls);
-}
-
 function formatMergeColumnValue(colName, val, excelDateColumns = null) {
   const norm = normalizeMergeKey(colName);
   if (norm === "incentives") return formatIncentives(val);
