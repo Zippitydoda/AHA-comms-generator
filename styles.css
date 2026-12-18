@@ -6,7 +6,7 @@
   --border-strong: #d4cdca;
   --text: #1c1917;
   --text-muted: #57534e;
-  --text-soft: #78716c;
+  --text-soft: #57534e;
   --brand: #c8102e;
   --brand-hover: #a50d26;
   --brand-soft: #fff1f2;
@@ -229,6 +229,7 @@ code {
   gap: 12px;
 }
 
+.card-header h2,
 .card-header h3 {
   margin: 0;
   font-size: 1.08rem;
@@ -472,7 +473,7 @@ code {
   font-size: 0.68rem;
   flex-shrink: 0;
   background: #e7e5e4;
-  color: #78716c;
+  color: var(--text-muted);
 }
 
 .template-item.loaded .check-dot {
@@ -1278,6 +1279,7 @@ code {
   border-bottom: 1px solid var(--border);
 }
 
+.editor-pane-header h3,
 .editor-pane-header h4 {
   margin: 0;
   font-size: 0.88rem;
@@ -1694,6 +1696,7 @@ code {
   background: var(--surface-subtle);
 }
 
+.modal-header h2,
 .modal-header h3 {
   margin: 0;
   font-size: 1rem;
@@ -1960,4 +1963,94 @@ mark.search-match {
   color: var(--err);
   border-color: var(--err-border);
   background: var(--err-bg);
+}
+
+/* Accessibility utilities, focus rings, reduced motion, and forced colors */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0.75rem;
+  z-index: 2000;
+  background: var(--brand);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.9rem;
+  padding: 0.65rem 1rem;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  box-shadow: var(--shadow-md);
+}
+
+.skip-link:focus {
+  left: 0.75rem;
+  outline: 3px solid #1c1917;
+  outline-offset: 2px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+label.btn:focus-within,
+label.drop-area:focus-within {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  border-color: var(--brand);
+}
+
+.school-chip-remove {
+  min-width: 24px;
+  min-height: 24px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media (forced-colors: active) {
+  .card,
+  .drop-area,
+  .btn,
+  .format-pill,
+  .count-pill,
+  .step-badge,
+  .school-chip,
+  .email-preview-modal {
+    border: 1px solid CanvasText;
+  }
+
+  .format-pill.active,
+  .btn-primary {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+    border-color: Highlight;
+  }
+
+  :focus-visible,
+  label.btn:focus-within,
+  label.drop-area:focus-within {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
 }

@@ -242,6 +242,7 @@ function wireLiveStudioEvents() {
     state.preview.editorOpen = !state.preview.editorOpen;
     document.getElementById("studioWorkspace").classList.toggle("editor-collapsed", !state.preview.editorOpen);
     e.currentTarget.textContent = state.preview.editorOpen ? "Hide Field Editor" : "Show Field Editor";
+    e.currentTarget.setAttribute("aria-pressed", String(state.preview.editorOpen));
   });
 
   document.getElementById("fitDocWidthBtn").addEventListener("click", (e) => {
@@ -249,6 +250,7 @@ function wireLiveStudioEvents() {
     const { renderEl } = getPreviewStageContainers();
     if (renderEl) renderEl.classList.toggle("fit-width", state.preview.fitWidth);
     e.currentTarget.classList.toggle("active-toggle", state.preview.fitWidth);
+    e.currentTarget.setAttribute("aria-pressed", String(state.preview.fitWidth));
   });
 
   document.getElementById("downloadSinglePreviewBtn").addEventListener("click", downloadCurrentPreviewDocx);
@@ -261,10 +263,9 @@ function wireLiveStudioEvents() {
     if (selectedFormat !== "docx" && selectedFormat !== "pdf" && selectedFormat !== "both") return;
     state.outputFormat = selectedFormat;
     document.querySelectorAll("#outputFormatGroup .format-pill").forEach((pillButton) => {
-      pillButton.classList.toggle(
-        "active",
-        pillButton.getAttribute("data-format") === selectedFormat
-      );
+      const isSelected = pillButton.getAttribute("data-format") === selectedFormat;
+      pillButton.classList.toggle("active", isSelected);
+      pillButton.setAttribute("aria-pressed", String(isSelected));
     });
     clearGeneratedOutputs();
     updateGenerateButtonState();

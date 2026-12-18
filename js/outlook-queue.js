@@ -594,22 +594,22 @@ function buildOutlookQueueRowHtml(item, validation) {
         <div class="queue-inputs-stack">
           <label class="queue-inline-label">
             <span>To</span>
-            <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="to" value="${escapeHtml(item.to)}" placeholder="recipient@school.edu" />
+            <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="to" value="${escapeHtml(item.to)}" placeholder="recipient@school.edu" aria-label="To recipients for ${escapeHtml(item.schoolName)} ${escapeHtml(shortTemplateName)}" />
           </label>
           <label class="queue-inline-label">
             <span>CC</span>
-            <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="cc" value="${escapeHtml(item.cc)}" placeholder="Optional CC" />
+            <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="cc" value="${escapeHtml(item.cc)}" placeholder="Optional CC" aria-label="CC recipients for ${escapeHtml(item.schoolName)} ${escapeHtml(shortTemplateName)}" />
           </label>
         </div>
       </td>
       <td>
-        <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="subject" value="${escapeHtml(item.subject)}" placeholder="Email subject" />
+        <input type="text" class="queue-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="subject" value="${escapeHtml(item.subject)}" placeholder="Email subject" aria-label="Subject for ${escapeHtml(item.schoolName)} ${escapeHtml(shortTemplateName)}" />
       </td>
       <td>
         <div class="queue-inputs-stack">
           <div class="queue-date-row">
-            <input type="date" class="queue-input queue-date-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="sendDate" value="${escapeHtml(item.sendDate)}" />
-            <input type="time" class="queue-input queue-time-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="sendTime" value="${escapeHtml(item.sendTime)}" />
+            <input type="date" class="queue-input queue-date-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="sendDate" value="${escapeHtml(item.sendDate)}" aria-label="Send date for ${escapeHtml(item.schoolName)} ${escapeHtml(shortTemplateName)}" />
+            <input type="time" class="queue-input queue-time-input outlook-field-input" data-qid="${escapeHtml(item.id)}" data-field="sendTime" value="${escapeHtml(item.sendTime)}" aria-label="Send time for ${escapeHtml(item.schoolName)} ${escapeHtml(shortTemplateName)}" />
           </div>
           <div>${dateColumnBadgeHtml}</div>
         </div>
@@ -848,11 +848,14 @@ function exportOutlookEmlDraftsZip() {
   });
 }
 
+let lastEmailPreviewTriggerElement = null;
+
 function openOutlookEmailPreviewModal(itemId) {
   const item = state.outlookQueue.items.find((queueItem) => queueItem.id === itemId);
   const modal = document.getElementById("emailPreviewModal");
   if (!item || !modal) return;
 
+  lastEmailPreviewTriggerElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   state.outlookQueue.previewItemId = itemId;
   const validation = validateOutlookQueueItem(item, state.outlookQueue.mode);
 
@@ -892,12 +895,18 @@ function openOutlookEmailPreviewModal(itemId) {
   }
 
   modal.classList.remove("hidden");
+  const closeModalButton = document.getElementById("closeEmailPreviewModalBtn");
+  if (closeModalButton) closeModalButton.focus();
 }
 
 function closeOutlookEmailPreviewModal() {
   const modal = document.getElementById("emailPreviewModal");
   if (modal) modal.classList.add("hidden");
   state.outlookQueue.previewItemId = "";
+  if (lastEmailPreviewTriggerElement && typeof lastEmailPreviewTriggerElement.focus === "function") {
+    lastEmailPreviewTriggerElement.focus();
+  }
+  lastEmailPreviewTriggerElement = null;
 }
 
 function wireOutlookToolbarControls() {
@@ -921,7 +930,9 @@ function wireOutlookToolbarControls() {
       if (mode !== "draft" && mode !== "schedule") return;
       state.outlookQueue.mode = mode;
       modeGroup.querySelectorAll(".format-pill").forEach((pillButton) => {
-        pillButton.classList.toggle("active", pillButton.getAttribute("data-mode") === mode);
+        const isSelected = pillButton.getAttribute("data-mode") === mode;
+        pillButton.classList.toggle("active", isSelected);
+        pillButton.setAttribute("aria-pressed", String(isSelected));
       });
       clearOutlookQueueStatus();
       renderOutlookQueueSection();
@@ -1063,8 +1074,26 @@ function wireOutlookPreviewModal() {
     });
   }
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && state.outlookQueue.previewItemId) {
+    if (!state.outlookQueue.previewItemId || !modal || modal.classList.contains("hidden")) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
       closeOutlookEmailPreviewModal();
+      return;
+    }
+    if (e.key === "Tab") {
+      const focusable = Array.from(
+        modal.querySelectorAll('button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')
+      ).filter((el) => el.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   });
 }

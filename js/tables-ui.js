@@ -32,7 +32,7 @@ function buildTemplateChecklistItemHtml({
       <li class="${classes}"
           ${interactiveAttrs}
           title="${escapeHtml(title)}">
-        <span class="check-dot">${icon}</span>
+        <span class="check-dot" aria-hidden="true">${icon}</span>
         <span class="t-name">${escapeHtml(label)}</span>
       </li>
     `;
